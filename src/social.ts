@@ -1,0 +1,261 @@
+// Publishing and reading replies. Without app credentials a channel is "manual":
+// the UI opens the site's own compose box and the user posts it.
+// X uses our own developer app. LinkedIn, Reddit and YouTube can go through Composio.
+import { createHash, randomBytes } from "node:crypto";
+import { createComposio } from "./composio.ts";
+import type { Config } from "./config.ts";
+
+export const CHANNELS = ["X", "LinkedIn", "Reddit", "Indie Hackers"] as const;
+export type Channel = (typeof CHANNELS)[number];
+export type Provider = "x" | "linkedin" | "reddit" | "youtube";
+export const PROVIDERS: Provider[] = ["x", "linkedin", "reddit", "youtube"];
+
+export const LIMITS: Record<Channel, number> = { X: 280, LinkedIn: 3000, Reddit: 10_000, "Indie Hackers": 10_000 };
+
+/**
+ * LinkedIn reads post text as its own markup and cuts a post short at a stray bracket,
+ * so its reserved characters are escaped. "#word" is left alone to stay a hashtag.
+ */
+export const linkedinText = (text: string) => text.replace(/[\\|{}@\[\]()<>*_~]|#(?![\p{L}\p{N}_])/gu, "\\$&");
+
+/** The id in a reddit.com or redd.it post link */
+export const redditPostId = (url: string) => url.match(/^https?:\/\/(?:[\w-]+\.)?(?:reddit\.com\/(?:r\/[\w-]+\/)?comments\/|redd\.it\/)([a-z0-9]+)/i)?.[1];
+
+const URL_PATTERN = /https?:\/\/\S+/g;
+export const hasLink = (text: string) => /https?:\/\/\S+/.test(text);
+/** X counts every link as 23 characters */
+export const postLength = (channel: Channel, text: string) =>
+  channel === "X" ? [...text.replace(URL_PATTERN, "x".repeat(23))].length : [...text].length;
+
+export function composeUrl(channel: Channel, title: string, body: string): string {
+  const q = encodeURIComponent;
+  if (channel === "X") return `https://x.com/intent/tweet?text=${q(body)}`;
+  if (channel === "LinkedIn") return `https://www.linkedin.com/feed/?shareActive=true&text=${q(body)}`;
+  if (channel === "Reddit") return `https://www.reddit.com/submit?type=TEXT&title=${q(title)}&text=${q(body)}`;
+  return "https://www.indiehackers.com/new-post";
+}
+
+export interface Token {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  accountId?: string;
+  label: string;
+  /** Set when Composio holds the sign-in: its connected account id */
+  composio?: string;
+}
+
+export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
+  const redirectUri = (provider: Provider) => `${config.publicUrl}/connect/${provider}/callback`;
+  const composio = config.composio ? createComposio(config.composio, fetchImpl) : undefined;
+  /** Which way a channel connects: our own app keys first, then Composio. */
+  const via = (provider: Provider): "direct" | "composio" | undefined =>
+    (provider === "x" && config.x) || (provider === "linkedin" && config.linkedin) ? "direct" : composio && provider !== "x" ? "composio" : undefined;
+
+  async function call(url: string, init: RequestInit, what: string): Promise<{ json: any; headers: Headers }> {
+    const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(20_000) }).catch(() => {
+      // A network error message means nothing to the person posting.
+      throw new Error(`${what} failed: the service could not be reached. Try again`);
+    });
+    const text = await res.text();
+    let json: any = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {}
+    if (!res.ok) {
+      const detail = json.detail ?? json.message ?? json.error_description ?? "";
+      throw new Error(`${what} failed (${res.status})${detail ? `: ${String(detail).slice(0, 200)}` : ""}`);
+    }
+    return { json, headers: res.headers };
+  }
+
+  function authorize(provider: Provider) {
+    const state = randomBytes(16).toString("base64url");
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const url =
+      provider === "x"
+        ? `https://x.com/i/oauth2/authorize?${new URLSearchParams({
+            response_type: "code", client_id: config.x!.clientId, redirect_uri: redirectUri("x"),
+            scope: "tweet.read tweet.write users.read offline.access", state, code_challenge: challenge, code_challenge_method: "S256",
+          })}`
+        : `https://www.linkedin.com/oauth/v2/authorization?${new URLSearchParams({
+            response_type: "code", client_id: config.linkedin!.clientId, redirect_uri: redirectUri("linkedin"),
+            scope: "openid profile w_member_social", state,
+          })}`;
+    return { url, state, verifier };
+  }
+
+  function xHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
+    if (config.x!.clientSecret) {
+      headers.authorization = `Basic ${Buffer.from(`${config.x!.clientId}:${config.x!.clientSecret}`).toString("base64")}`;
+    }
+    return headers;
+  }
+
+  async function exchange(provider: Provider, code: string, verifier: string): Promise<Token> {
+    if (provider === "x") {
+      const { json } = await call("https://api.x.com/2/oauth2/token", {
+        method: "POST",
+        headers: xHeaders(),
+        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri("x"), code_verifier: verifier, client_id: config.x!.clientId }),
+      }, "X sign-in");
+      const me = await call("https://api.x.com/2/users/me", { headers: { authorization: `Bearer ${json.access_token}` } }, "Reading your X profile");
+      return {
+        accessToken: json.access_token, refreshToken: json.refresh_token, expiresAt: Date.now() + json.expires_in * 1000,
+        accountId: me.json.data.id, label: `@${me.json.data.username}`,
+      };
+    }
+    const { json } = await call("https://www.linkedin.com/oauth/v2/accessToken", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code", code, redirect_uri: redirectUri("linkedin"),
+        client_id: config.linkedin!.clientId, client_secret: config.linkedin!.clientSecret,
+      }),
+    }, "LinkedIn sign-in");
+    const me = await call("https://api.linkedin.com/v2/userinfo", { headers: { authorization: `Bearer ${json.access_token}` } }, "Reading your LinkedIn profile");
+    return { accessToken: json.access_token, expiresAt: Date.now() + json.expires_in * 1000, accountId: me.json.sub, label: me.json.name ?? "LinkedIn" };
+  }
+
+  /** Returns a usable token, refreshing X's two-hour ones */
+  async function fresh(provider: Provider, token: Token): Promise<Token> {
+    if (token.composio || token.expiresAt > Date.now() + 60_000) return token;
+    if (provider !== "x" || !token.refreshToken) throw new Error("The connection expired. Connect the account again");
+    const { json } = await call("https://api.x.com/2/oauth2/token", {
+      method: "POST",
+      headers: xHeaders(),
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refreshToken, client_id: config.x!.clientId }),
+    }, "Refreshing the X connection");
+    return { ...token, accessToken: json.access_token, refreshToken: json.refresh_token ?? token.refreshToken, expiresAt: Date.now() + json.expires_in * 1000 };
+  }
+
+  function composioFor(token: Token) {
+    if (!composio || !token.composio) throw new Error("This connection is no longer set up. Connect the account again");
+    return composio;
+  }
+
+  /** Who this LinkedIn connection is, for the post's author field and the Account page */
+  async function linkedinProfile(userId: string, accountId: string): Promise<{ id?: string; name?: string }> {
+    const data = await composio!.execute(userId, accountId, "LINKEDIN_GET_MY_INFO", {});
+    const me = data.response_dict ?? data;
+    const id = String(me.author_id ?? me.sub ?? me.id ?? "").replace(/^urn:li:person:/, "");
+    const name = me.name ?? [me.localizedFirstName, me.localizedLastName].filter(Boolean).join(" ");
+    return { id: id || undefined, name: name || undefined };
+  }
+
+  const redditName = async (accountId: string): Promise<string | undefined> => (await composio!.get(accountId, "https://oauth.reddit.com/api/v1/me"))?.name;
+
+  /** Posts a text post. With no subreddit it goes to the person's own profile. */
+  async function redditSubmit(userId: string, token: Token, post: { title: string; text: string; subreddit?: string }): Promise<{ id: string; url: string }> {
+    const reddit = composioFor(token);
+    let subreddit = (post.subreddit ?? "").trim().replace(/^\/?(r\/)?/, "");
+    if (!subreddit) {
+      const name = token.accountId ?? (await redditName(token.composio!));
+      if (!name) throw new Error("Reddit did not say who you are. Type a subreddit");
+      subreddit = `u_${name}`;
+    }
+    if (!/^[\w-]{2,30}$/.test(subreddit)) throw new Error("That is not a subreddit name");
+    const data = await reddit.execute(userId, token.composio!, "REDDIT_CREATE_REDDIT_POST", { subreddit, title: post.title, kind: "self", text: post.text });
+    const refused = data.json?.errors?.[0];
+    if (refused) throw new Error(`Reddit refused it: ${[].concat(refused).slice(0, 2).join(" ").slice(0, 200)}`);
+    const made = data.json?.data ?? data.data ?? data;
+    const id = String(made.id ?? made.name ?? "").replace(/^t3_/, "");
+    const url = typeof made.url === "string" && redditPostId(made.url) ? made.url : id ? `https://www.reddit.com/comments/${id}` : `https://www.reddit.com/r/${subreddit}`;
+    return { id, url };
+  }
+
+  /** The connection to keep once Composio says the account is signed in */
+  async function composioToken(userId: string, provider: Provider, accountId: string): Promise<Token> {
+    const token: Token = { accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: accountId, label: "Connected" };
+    if (provider === "reddit") {
+      const name = await redditName(accountId).catch(() => undefined);
+      return name ? { ...token, accountId: name, label: `u/${name}` } : token;
+    }
+    if (provider !== "linkedin") return token;
+    // The name is only for show, and publishing looks the id up again if this failed.
+    const me = await linkedinProfile(userId, accountId).catch(() => ({ id: undefined, name: undefined }));
+    return { ...token, accountId: me.id, label: me.name ?? "Connected" };
+  }
+
+  async function publish(provider: Provider, token: Token, text: string, replyTo?: string, userId = ""): Promise<{ id: string; url: string }> {
+    if (provider === "linkedin" && token.composio) {
+      const author = token.accountId ?? (await linkedinProfile(userId, token.composio)).id;
+      if (!author) throw new Error("LinkedIn did not say who you are. Connect the account again");
+      const data = await composioFor(token).execute(userId, token.composio, "LINKEDIN_CREATE_LINKED_IN_POST", {
+        author: `urn:li:person:${author}`, commentary: linkedinText(text), visibility: "PUBLIC", lifecycleState: "PUBLISHED",
+      });
+      const id = String(data.x_restli_id ?? data.share_id ?? data.id ?? data.response_dict?.id ?? "");
+      return { id, url: id.startsWith("urn:") ? `https://www.linkedin.com/feed/update/${id}` : "https://www.linkedin.com/feed/" };
+    }
+    if (provider !== "x" && provider !== "linkedin") throw new Error("Post this one yourself");
+    const auth = { authorization: `Bearer ${token.accessToken}`, "content-type": "application/json" };
+    if (provider === "x") {
+      const body = replyTo ? { text, reply: { in_reply_to_tweet_id: replyTo } } : { text };
+      const { json } = await call("https://api.x.com/2/tweets", { method: "POST", headers: auth, body: JSON.stringify(body) }, "Posting to X");
+      return { id: json.data.id, url: `https://x.com/i/status/${json.data.id}` };
+    }
+    const { headers } = await call("https://api.linkedin.com/v2/ugcPosts", {
+      method: "POST",
+      headers: { ...auth, "x-restli-protocol-version": "2.0.0" },
+      body: JSON.stringify({
+        author: `urn:li:person:${token.accountId}`,
+        lifecycleState: "PUBLISHED",
+        specificContent: { "com.linkedin.ugc.ShareContent": { shareCommentary: { text }, shareMediaCategory: "NONE" } },
+        visibility: { "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC" },
+      }),
+    }, "Posting to LinkedIn");
+    const id = headers.get("x-restli-id") ?? "";
+    return { id, url: id ? `https://www.linkedin.com/feed/update/${id}` : "https://www.linkedin.com/feed/" };
+  }
+
+  async function xReplies(token: Token, postId: string) {
+    const query = new URLSearchParams({ query: `conversation_id:${postId}`, max_results: "50", "post.fields": "author_id,created_at", expansions: "author_id", "user.fields": "username" });
+    const { json } = await call(`https://api.x.com/2/tweets/search/recent?${query}`, { headers: { authorization: `Bearer ${token.accessToken}` } }, "Reading X replies");
+    const names = new Map<string, string>((json.includes?.users ?? []).map((u: any) => [u.id, `@${u.username}`]));
+    return ((json.data ?? []) as any[])
+      .filter((reply) => reply.author_id !== token.accountId)
+      .map((reply) => ({ externalId: String(reply.id), author: names.get(reply.author_id) ?? "", body: String(reply.text) }));
+  }
+
+  async function youtubeComments(video: string, connection?: { userId: string; token: Token }) {
+    const id = video.match(/(?:v=|youtu\.be\/|shorts\/|^)([\w-]{11})(?:$|[?&#/])/)?.[1];
+    if (!id) throw new Error("Enter a YouTube video link");
+    const wanted = { part: "snippet", videoId: id, maxResults: 50, textFormat: "plainText" };
+    let json: any;
+    if (connection) {
+      const data = await composioFor(connection.token).execute(connection.userId, connection.token.composio!, "YOUTUBE_LIST_COMMENT_THREADS2", wanted);
+      json = data.response_data ?? data;
+    } else {
+      const query = new URLSearchParams({ ...wanted, maxResults: "50", key: config.youtubeKey! });
+      ({ json } = await call(`https://youtube.googleapis.com/youtube/v3/commentThreads?${query}`, {}, "Reading YouTube comments"));
+    }
+    return ((json.items ?? []) as any[]).map((item) => {
+      const snippet = item.snippet.topLevelComment.snippet;
+      return { externalId: String(item.id), author: String(snippet.authorDisplayName), body: String(snippet.textDisplay) };
+    });
+  }
+
+  async function redditComments(userId: string, token: Token, postUrl: string) {
+    const article = redditPostId(postUrl);
+    if (!article) return [];
+    const data = await composioFor(token).execute(userId, token.composio!, "REDDIT_RETRIEVE_POST_COMMENTS", { article, limit: 50, depth: 2 });
+    const found: { externalId: string; author: string; body: string }[] = [];
+    // Replies are nested inside each comment; "more" placeholders carry no text.
+    const walk = (listing: any): void => {
+      const children = Array.isArray(listing) ? listing : (listing?.data?.children ?? []);
+      for (const child of children) {
+        const c = child.data ?? child;
+        if (c.body && c.body !== "[deleted]" && c.body !== "[removed]") found.push({ externalId: String(c.id), author: c.author ? `u/${c.author}` : "", body: String(c.body) });
+        if (c.replies) walk(c.replies);
+      }
+    };
+    walk(data.comments_listing);
+    return found.slice(0, 100);
+  }
+
+  return { via, authorize, exchange, fresh, publish, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
+}
+
+export type Social = ReturnType<typeof createSocial>;

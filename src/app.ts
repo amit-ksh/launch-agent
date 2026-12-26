@@ -10,7 +10,7 @@ import { createServer, HttpError, rateLimiter, Router, sendFile, type Ctx } from
 import { parsePublicUrl } from "./net/guard.ts";
 import { analyze, writeKit, type Deps } from "./pipeline.ts";
 import { composioUser, type ComposioApp } from "./composio.ts";
-import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PRIVACY, PROVIDERS, redditPostId, type Channel, type Provider, type Token } from "./social.ts";
+import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PRIVACY, PROVIDERS, redditPostId, REPLIES, type Channel, type Provider, type Token } from "./social.ts";
 import { parseRepo } from "./sources/github.ts";
 import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
 import type { Kit, Model, Run } from "./types.ts";
@@ -656,14 +656,21 @@ export function createApp(config: Config, deps: AppDeps) {
   });
   router.add("POST", "/api/comments/:id/send", async (ctx) => {
     const comment = loadComment(ctx);
-    if (comment.source !== "X" || comment.external_id.startsWith("paste:")) throw new HttpError(409, "Copy the reply and post it yourself");
-    if (!comment.reply?.trim() || postLength("X", comment.reply) > 280) throw new HttpError(400, "Write a reply of up to 280 characters");
+    const target = REPLIES[comment.source];
+    if (!target || comment.external_id.startsWith("paste:")) throw new HttpError(409, "Copy the reply and post it yourself");
+    const text = comment.reply?.trim();
+    if (!text || postLength(comment.source === "X" ? "X" : "Reddit", text) > target.limit) throw new HttpError(400, `Write a reply of up to ${target.limit} characters`);
     if (comment.reply_status !== "open") throw new HttpError(409, "Already answered");
-    const token = await liveToken(ctx.user.id, "x");
+    const token = target.provider === "x" ? await liveToken(ctx.user.id, "x") : connection(ctx.user.id, target.provider);
+    if (!token) throw new HttpError(409, "Connect the account first");
     billing.spend(ctx.user.id, "post");
-    db.run("UPDATE comments SET reply_status = 'sending' WHERE id = ?", comment.id);
+    // Claim the comment first, so two clicks cannot send it twice.
+    if (!db.run("UPDATE comments SET reply_status = 'sending' WHERE id = ? AND reply_status = 'open'", comment.id)) {
+      billing.refund(ctx.user.id, "post");
+      throw new HttpError(409, "Already answered");
+    }
     try {
-      await social.publish("x", token, comment.reply, comment.external_id);
+      await social.sendReply(ctx.user.id, target.provider, token, comment.external_id, text);
       db.run("UPDATE comments SET reply_status = 'sent' WHERE id = ?", comment.id);
     } catch (error) {
       billing.refund(ctx.user.id, "post");

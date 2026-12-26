@@ -592,3 +592,45 @@ test("Instagram comments come into the inbox, without the account's own", () =>
       composioReply = undefined;
     }
   }));
+
+test("a reply is sent only for a fetched comment, once, and within the service's limit", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const me = (await a("GET", "/api/me")).body.user;
+    const calls: { tool: string; args: any }[] = [];
+    let fail = false;
+    composioReply = (url, body) => {
+      calls.push({ tool: url.split("/").pop()!, args: body.arguments });
+      return Response.json(fail ? { successful: false, error: "comment not found" } : { successful: true, data: {} });
+    };
+    try {
+      for (const provider of ["reddit", "youtube", "instagram"]) {
+        app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, ?, 'x', ?, ?)", me.id, provider, app.db.seal({ accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: `ca_${provider}`, label: "x" }), new Date().toISOString());
+      }
+      const add = (id: string, source: string, external: string, reply: string) =>
+        app.db.run("INSERT INTO comments (id, user_id, source, external_id, body, reply, created_at) VALUES (?, ?, ?, ?, 'hi', ?, ?)", id, me.id, source, external, reply, new Date().toISOString());
+      add("r", "Reddit", "abc", "Thanks!");
+      add("y", "YouTube", "thread1", "Thanks!");
+      add("i", "Instagram", "900", "x".repeat(301));
+      add("p", "Reddit", "paste:fan:hi", "Thanks!");
+
+      assert.equal((await a("POST", "/api/comments/p/send")).status, 409);
+      assert.equal((await a("POST", "/api/comments/i/send")).status, 400);
+      assert.equal(calls.length, 0);
+      assert.equal((await a("POST", "/api/comments/r/send")).status, 200);
+      assert.equal((await a("POST", "/api/comments/r/send")).status, 409);
+      assert.equal((await a("POST", "/api/comments/y/send")).status, 200);
+      assert.deepEqual(calls.map((c) => [c.tool, c.args]), [
+        ["REDDIT_POST_REDDIT_COMMENT", { thing_id: "t1_abc", text: "Thanks!" }],
+        ["YOUTUBE_CREATE_COMMENT_REPLY", { parentId: "thread1", textOriginal: "Thanks!" }],
+      ]);
+
+      app.db.run("UPDATE comments SET reply = 'Thanks!' WHERE id = 'i'");
+      fail = true;
+      assert.equal((await a("POST", "/api/comments/i/send")).status, 502);
+      fail = false;
+      assert.equal((await a("POST", "/api/comments/i/send")).status, 200);
+    } finally {
+      composioReply = undefined;
+    }
+  }));

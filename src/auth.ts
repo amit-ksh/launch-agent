@@ -37,10 +37,13 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
   function currentUser(req: IncomingMessage): User | undefined {
     const token = cookie(req, "sid");
     if (!token) return undefined;
-    return db.get<User>(
+    const user = db.get<User>(
       "SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires > ?",
       sha(token), Date.now(),
     );
+    // Only the day is noted: enough to tell whether people come back.
+    if (user) db.run("INSERT OR IGNORE INTO activity (user_id, day) VALUES (?, ?)", user.id, now().slice(0, 10));
+    return user;
   }
 
   function routes(router: Router) {

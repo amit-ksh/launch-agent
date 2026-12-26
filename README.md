@@ -31,7 +31,7 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 
 ## On a Sprite
 
-The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It makes a small Sprite that sleeps when idle, and caps its spending at $3 a month (`SPEND_LIMIT`), because going past Fly's free $5 bills the whole month. Service keys you fill in a local `.env` are copied to the Sprite on each deploy; the Sprite keeps its own address, secret and invite code. Removing a key locally does not remove it from the Sprite. By hand:
+The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It makes a small Sprite named `dev-launch-kit` that sleeps when idle, and caps its spending at $3 a month (`SPEND_LIMIT`), because going past Fly's free $5 bills the whole month. Service keys you fill in a local `.env` are copied to the Sprite on each deploy; the Sprite keeps its own address, secret and invite code. Removing a key locally does not remove it from the Sprite. To read GitHub through a Sprites connector, deploy with `GITHUB_API_BASE` set to its gateway URL (`fly sprites connectors list`). By hand:
 
 1. Add the GitHub connector in the Fly dashboard and allow the Sprite (and the Anthropic one if you use Claude).
 2. Copy the project, then `pnpm install`, `pnpm exec playwright-core install --with-deps chromium`, and install ffmpeg.
@@ -45,9 +45,9 @@ The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It
 
 Tested: the automated tests; a real analysis, kit, comment sorting, ideas and weekly plan against a public repo on Nebius (GLM-5.4 and gpt-oss-120b); the same plus a video through the Claude Code provider; the screens in a browser at desktop and phone sizes.
 
-Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots and a voiced video.
+Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
 
-Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn or Reddit, reading YouTube through Composio, and an AI run on the Sprite. Each follows the provider's documentation and is covered, where possible, by stand-ins.
+Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn or Reddit, and reading YouTube through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
 
 ## Safety
 

@@ -5,7 +5,7 @@
 # The Sprite's address stays private. Make it public yourself when ready (printed at the end).
 set -euo pipefail
 
-SPRITE="${SPRITE:-launch-agent}"
+SPRITE="${SPRITE:-dev-launch-kit}"
 ORG="${ORG:-personal}"
 FLY="$(command -v fly || echo "$HOME/.fly/bin/fly")"
 APP=/home/sprite/launch-agent
@@ -36,6 +36,12 @@ on_sprite "command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get 
 
 # Settings are created once on the Sprite and kept across deploys. Secrets are generated there.
 on_sprite "cd $APP && [ -f .env ] || (umask 077 && printf 'HOST=0.0.0.0\nPORT=8080\nPUBLIC_URL=%s\nAPP_SECRET=%s\nINVITE_CODE=%s\nDAILY_RUN_CAP=10\n' '$URL' \$(openssl rand -hex 32) \$(openssl rand -hex 6) > .env)"
+# The service starts in the home directory, so the data folder is given in full.
+on_sprite "cd $APP && (grep -q '^DATA_DIR=' .env || echo 'DATA_DIR=$APP/data' >> .env)"
+# GitHub through a Sprites connector: pass the gateway URL when deploying.
+if [ -n "${GITHUB_API_BASE:-}" ]; then
+  on_sprite "cd $APP && sed -i '/^GITHUB_API_BASE=/d' .env && echo 'GITHUB_API_BASE=$GITHUB_API_BASE' >> .env"
+fi
 if [ -n "${ANTHROPIC_GATEWAY_URL:-}" ]; then
   on_sprite "cd $APP && sed -i '/^ANTHROPIC_GATEWAY_URL=/d' .env && echo 'ANTHROPIC_GATEWAY_URL=$ANTHROPIC_GATEWAY_URL' >> .env"
 fi

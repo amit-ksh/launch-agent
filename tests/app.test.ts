@@ -403,3 +403,11 @@ test("Reddit publishes only when asked, to your own profile unless a subreddit i
       composioReply = undefined;
     }
   }));
+
+test("the configured public address is accepted when a proxy changes the Host header", () =>
+  withApp({ PUBLIC_URL: "https://app.example" }, async (_app, user) => {
+    const anon = await user();
+    const signup = (origin: string) => anon("POST", "/api/auth/signup", { email: "p@example.com", password: "long-password-1" }, { origin });
+    assert.equal((await signup("https://evil.example")).status, 403);
+    assert.equal((await signup("https://app.example")).status, 200);
+  }));

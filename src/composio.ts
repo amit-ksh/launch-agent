@@ -1,8 +1,9 @@
 // Account connections through Composio (REST v3.1). Composio holds the sign-in
 // tokens; this app keeps only the id of each connected account.
+import { createHash } from "node:crypto";
 import type { Config } from "./config.ts";
 
-export const COMPOSIO_APPS = ["linkedin", "reddit", "youtube"] as const;
+export const COMPOSIO_APPS = ["linkedin", "reddit", "youtube", "instagram"] as const;
 export type ComposioApp = (typeof COMPOSIO_APPS)[number];
 
 /** One Composio project can serve several apps, so user ids carry our name. */
@@ -29,12 +30,12 @@ export interface ComposioAccount {
 export function createComposio(options: NonNullable<Config["composio"]>, fetchImpl: typeof fetch = fetch) {
   const authConfigs = new Map<string, string>();
 
-  async function call(method: string, path: string, body?: unknown): Promise<any> {
+  async function call(method: string, path: string, body?: unknown, timeoutMs = 30_000): Promise<any> {
     const res = await fetchImpl(`${options.baseUrl}/api/v3.1/${path}`, {
       method,
       headers: { "x-api-key": options.apiKey, "content-type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(timeoutMs),
     }).catch(() => {
       throw new Error("The connection service could not be reached. Try again");
     });
@@ -82,8 +83,21 @@ export function createComposio(options: NonNullable<Config["composio"]>, fetchIm
 
   const remove = (id: string) => call("DELETE", `connected_accounts/${encodeURIComponent(id)}`);
 
-  async function execute(userId: string, accountId: string, tool: string, args: Record<string, unknown>): Promise<any> {
-    const out = await call("POST", `tools/execute/${tool}`, { user_id: composioUser(userId), connected_account_id: accountId, version: "latest", arguments: args });
+  /** Puts a file where an action can read it, and returns the reference to pass as that argument */
+  async function upload(app: ComposioApp, tool: string, filename: string, mimetype: string, data: Buffer) {
+    const slot = await call("POST", "files/upload/request", { toolkit_slug: app, tool_slug: tool, filename, mimetype, md5: createHash("md5").update(data).digest("hex") });
+    const url = slot.new_presigned_url ?? slot.newPresignedUrl;
+    // A file Composio already holds comes back without an upload address.
+    if (url) {
+      const res = await fetchImpl(url, { method: "PUT", headers: { "content-type": mimetype }, body: new Uint8Array(data), signal: AbortSignal.timeout(180_000) });
+      if (!res.ok) throw new Error(`The video could not be uploaded (${res.status})`);
+    }
+    if (typeof slot.key !== "string") throw new Error("The video could not be uploaded");
+    return { name: filename, mimetype, s3key: slot.key };
+  }
+
+  async function execute(userId: string, accountId: string, tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<any> {
+    const out = await call("POST", `tools/execute/${tool}`, { user_id: composioUser(userId), connected_account_id: accountId, version: "latest", arguments: args }, timeoutMs);
     if (out.successful !== true) throw new Error(String(out.error ?? "The app refused the request").slice(0, 200));
     return out.data ?? {};
   }
@@ -95,7 +109,7 @@ export function createComposio(options: NonNullable<Config["composio"]>, fetchIm
     return out.data;
   }
 
-  return { link, completeAuth, account, remove, execute, get };
+  return { link, completeAuth, account, remove, execute, get, upload };
 }
 
 export type Composio = ReturnType<typeof createComposio>;

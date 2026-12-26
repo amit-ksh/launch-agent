@@ -205,6 +205,7 @@ dialog[open] { opacity: 1; translate: 0; scale: 1; }
 dialog::backdrop { background: rgb(29 11 51 / 0%); transition: background-color .25s, overlay .25s allow-discrete, display .25s allow-discrete; }
 dialog[open]::backdrop { background: rgb(29 11 51 / 55%); backdrop-filter: blur(3px); }
 @starting-style { dialog[open]::backdrop { background: rgb(29 11 51 / 0%); } }
+#dialogFields { display: grid; gap: 12px; }
 dialog h3 { font-size: 1.5rem; margin-bottom: 10px; } dialog p { color: var(--muted); margin-bottom: 14px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 18px 0 0; padding: 0; }
 

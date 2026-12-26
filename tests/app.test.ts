@@ -10,9 +10,11 @@ import { extractPage } from "../src/sources/page.ts";
 import { parsePasted } from "../src/studio.ts";
 import { stats } from "../src/stats.ts";
 import { composeUrl, postLength } from "../src/social.ts";
-import { checkKit, verifyClaims } from "../src/verify.ts";
+import { cleanSlides, writeIdeas } from "../src/slides.ts";
+import { checkKit, checkSlides, verifyClaims } from "../src/verify.ts";
 import { buildScenes, captions } from "../src/video.ts";
 import type { Model, Run } from "../src/types.ts";
+import { zip } from "../src/zip.ts";
 
 const readme = { id: "README.md", url: "https://github.com/a/b/blob/sha/README.md", text: "# Timer\n\nTracks focus time\nin your browser." };
 
@@ -34,6 +36,11 @@ const model = (async ({ schema, prompt }: { schema: any; prompt: string }) => {
   if (props.ideas) {
     const ids = [...prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
     return { ideas: [{ existingId: "not-real", title: "Export to PDF", detail: "Asked for", kind: "feature", commentIds: ids }] };
+  }
+  if (props.postIdeas) {
+    const slides = [{ text: "How many tabs are open?", claimIds: [], picture: "" }, { text: "Mine was worse", claimIds: [], picture: "" }, { text: "Timer tracks focus time", claimIds: ["c1", "c9"], picture: "made-up.png" }];
+    const idea = { format: "question", why: "Easy to answer.", slides, caption: "Be honest.", hashtags: ["#focus", "study tips", "focus"] };
+    return { postIdeas: [idea, { ...idea, slides: slides.slice(0, 2) }] };
   }
   if (props.actions) return { summary: "A quiet week.", actions: [1, 2, 3, 4].map((n) => ({ title: `Do ${n}`, why: "data", channel: "X", draft: "d" })) };
   const d = { text: "Track focus time", claimIds: ["c1"] };
@@ -68,6 +75,9 @@ const deps: AppDeps = {
     await writeFile(path.join(outDir, "video.mp4"), "mp4");
     await writeFile(path.join(outDir, "captions.srt"), "srt");
     return { seconds: 12 };
+  },
+  renderSlides: async ({ slides, outDir }) => {
+    for (const size of ["tall", "feed"]) for (let i = 0; i < slides.length; i++) await writeFile(path.join(outDir, `${size}-${i + 1}.jpg`), `${size}${i + 1}`);
   },
 };
 
@@ -653,4 +663,179 @@ test("the target numbers count people who tried, paid and came back", () =>
       [2, 1, 1, 1, 2, 1, 1],
     );
     assert.equal(s.usage.analysis, 1);
+  }));
+
+const claimed = {
+  appUrl: "https://example.com/", screenshots: ["desktop.png"], pictures: [{ name: "added-1.jpg", label: "Report" }], excluded: ["c2"],
+  profile: { name: "Timer", oneLiner: "A focus timer", audience: "students", claims: [
+    { id: "c1", text: "Tracks 25 minutes", source: "README.md", quote: "Tracks 25 minutes", link: "" },
+    { id: "c2", text: "Syncs everywhere", source: "README.md", quote: "syncs to the cloud", link: "" },
+  ] },
+} as unknown as Run;
+
+test("an unticked claim is left out of ideas, slides and videos", async () => {
+  let asked = "";
+  const spy = (async ({ prompt }: { prompt: string }) => {
+    asked = prompt;
+    return { postIdeas: [{ format: "pov", why: "w", caption: "c", hashtags: [], slides: [{ text: "a", claimIds: ["c2"], picture: "added-1.jpg" }, { text: "b", claimIds: ["c1"], picture: "../../app.db" }, { text: "c", claimIds: [], picture: "" }] }] };
+  }) as Model;
+  const [idea] = await writeIdeas(spy, claimed, { used: ["Old hook"], note: "mention exams" });
+  assert.ok(asked.includes("Tracks 25 minutes") && !asked.includes("Syncs everywhere"));
+  assert.match(asked, /Old hook[\s\S]*mention exams/);
+  assert.deepEqual(idea.slides.map((s) => [s.claimIds, s.picture]), [[[], "added-1.jpg"], [["c1"], ""], [[], ""]]);
+  assert.ok(!buildScenes(claimed).some((scene) => scene.line === "Syncs everywhere"));
+  assert.equal(cleanSlides("nonsense", claimed).length, 0);
+  assert.equal(cleanSlides(Array(20).fill({ text: "x".repeat(500) }), claimed).length, 8);
+});
+
+test("slides are flagged when they claim something without a source", () => {
+  const slide = (text: string, claimIds: string[] = [], picture = "") => ({ text, claimIds, picture });
+  const claims = claimed.profile!.claims;
+  assert.deepEqual(checkSlides([slide("3 things to try tonight"), slide("2. Put the phone away"), slide("Timer runs for 25 minutes", ["c1"])], "Try it", claims, "Timer"), []);
+  const warnings = checkSlides([slide("80% of people give up"), slide("Timer never fails"), slide("Look at this", [], "desktop.png"), slide("Timer saves 9 hours", ["c1"])], "Loved by 4000 people", claims, "Timer");
+  assert.equal(warnings.length, 5);
+  for (const [i, expected] of [/Slide 1 states 80%/, /Slide 2 is about Timer/, /Slide 3 is about Timer/, /Slide 4 states 9/, /caption states 4000/].entries()) assert.match(warnings[i], expected);
+});
+
+test("the slides archive has the layout ZIP readers expect", () => {
+  const file = zip([{ name: "a.txt", data: Buffer.from("hello") }, { name: "é.jpg", data: Buffer.from([1, 2, 3]) }]);
+  const end = file.length - 22;
+  assert.equal(file.readUInt32LE(end), 0x06054b50);
+  assert.equal(file.readUInt16LE(end + 10), 2);
+  const directory = file.readUInt32LE(end + 16);
+  assert.equal(file.readUInt32LE(directory), 0x02014b50);
+  assert.equal(file.readUInt32LE(directory + 16), 0x3610a686, "CRC-32 of hello");
+  const second = file.readUInt32LE(directory + 46 + 5 + 42);
+  assert.equal(file.readUInt32LE(second), 0x04034b50);
+  assert.deepEqual([...file.subarray(second + 30 + 6, second + 30 + 6 + 3)], [1, 2, 3]);
+});
+
+test("ideas become slideshows that only their owner can see, change or delete", () =>
+  withApp({}, async (app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    const run = await analysed(a);
+    assert.equal((await b("POST", "/api/post-ideas", { runId: run.id })).status, 404);
+    assert.deepEqual((await a("POST", "/api/post-ideas", { runId: run.id })).body, { added: 1 }, "an idea with too few slides is dropped");
+    const [idea] = (await a("GET", "/api/post-ideas")).body;
+    assert.equal(idea.caption, "Be honest.\n\n#focus #studytips");
+    assert.deepEqual(idea.slides[2], { text: "Timer tracks focus time", claimIds: ["c1"], picture: "" });
+
+    assert.equal((await a("POST", "/api/slideshows", { ideaId: idea.id, slides: idea.slides.slice(0, 2) })).status, 400);
+    assert.equal((await b("POST", "/api/slideshows", { ideaId: idea.id })).status, 404);
+    const edited = [{ text: "Join 9000 people" }, ...idea.slides.slice(1)];
+    const made = await a("POST", "/api/slideshows", { ideaId: idea.id, slides: edited, look: "neon" });
+    assert.equal(made.status, 202);
+    const [show] = await until<any>(a, "/api/slideshows", (list) => list[0].status === "ready");
+    assert.equal(show.look, "bright");
+    assert.match(show.warnings.join(" "), /9000/);
+    assert.equal((await a("GET", `/api/slideshows/${show.id}/slide/tall-3.jpg`)).body, "tall3");
+    for (const name of ["tall-4.jpg", "..%2fapp.db", "app.db"]) assert.equal((await a("GET", `/api/slideshows/${show.id}/slide/${name}`)).status, 404, name);
+    const archive = await a("GET", `/api/slideshows/${show.id}/slides.zip?size=feed`);
+    assert.match(archive.headers.get("content-disposition")!, /slides-feed\.zip/);
+    assert.match(archive.body, /feed1[\s\S]*feed3[\s\S]*Be honest/);
+    assert.equal((await a("POST", `/api/slideshows/${show.id}/publish`)).status, 409, "Instagram is not connected");
+
+    for (const [method, url] of [["GET", `/api/slideshows/${show.id}/slide/tall-1.jpg`], ["GET", `/api/slideshows/${show.id}/slides.zip`], ["POST", `/api/slideshows/${show.id}/publish`], ["DELETE", `/api/slideshows/${show.id}`], ["DELETE", `/api/post-ideas/${idea.id}`]]) {
+      assert.equal((await b(method, url)).status, 404, `${method} ${url}`);
+    }
+    assert.equal((await b("GET", "/api/slideshows")).body.length, 0);
+    assert.equal((await b("GET", "/api/post-ideas")).body.length, 0);
+    const mine = (await a("GET", "/api/account/export")).body;
+    assert.deepEqual([mine.postIdeas.length, mine.slideshows.length], [1, 1]);
+    assert.equal((await a("DELETE", `/api/runs/${run.id}`)).status, 200);
+    for (const table of ["post_ideas", "slideshows"]) assert.equal(app.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)!.n, 0, table);
+  }));
+
+test("a claim unticked for the kit stays unticked, and later ideas do without it", () =>
+  withApp({}, async (app, user) => {
+    const a = await user("one@example.com");
+    const run = await analysed(a);
+    await a("POST", "/api/post-ideas", { runId: run.id });
+    // The stand-in product has one real claim, so a second is written in for the kit to leave out.
+    run.profile!.claims.push({ ...run.profile!.claims[0], id: "c2" });
+    app.db.run("UPDATE runs SET data = ? WHERE id = ?", JSON.stringify(run), run.id);
+    const write = async (exclude: string[]) => {
+      assert.equal((await a("POST", `/api/runs/${run.id}/kit`, { exclude })).status, 202);
+      return until<Run>(a, `/api/runs/${run.id}`, (r) => r.status === "done");
+    };
+    assert.deepEqual((await write(["c1", "not-a-claim"])).excluded, ["c1"]);
+    const [idea] = (await a("GET", "/api/post-ideas")).body;
+    assert.deepEqual(idea.slides[2].claimIds, [], "an idea written earlier loses the source too");
+    assert.match(idea.warnings.join(" "), /Slide 3 is about Timer but cites no source/);
+  }));
+
+test("added pictures are real JPEGs, belong to one person, and are limited in size", () =>
+  withApp({}, async (_app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    const run = await analysed(a);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200)]).toString("base64");
+    const url = `/api/runs/${run.id}/pictures`;
+    assert.equal((await a("POST", url, { label: "", data: jpeg })).status, 400);
+    assert.equal((await a("POST", url, { label: "Page", data: Buffer.from(`<html>${"x".repeat(200)}`).toString("base64") })).status, 400);
+    assert.equal((await b("POST", url, { label: "Mine", data: jpeg })).status, 404);
+    assert.equal((await a("POST", "/api/posts", { channel: "X", body: "x".repeat(300_000) })).status, 413, "other requests keep the small limit");
+    const added = await Promise.all([1, 2].map((n) => a("POST", url, { label: `Screen ${n}`, data: jpeg })));
+    assert.deepEqual(added.map((r) => r.status), [200, 200]);
+    assert.equal((await a("GET", `/api/runs/${run.id}`)).body.pictures.length, 2, "two at once are both kept");
+    const { name } = added[0].body;
+    const image = await a("GET", `/api/runs/${run.id}/image/${name}`);
+    assert.deepEqual([image.status, image.headers.get("content-type")], [200, "image/jpeg"]);
+    assert.equal((await b("GET", `/api/runs/${run.id}/image/${name}`)).status, 404);
+    assert.equal((await b("DELETE", `${url}/${name}`)).status, 404);
+    for (let i = 0; i < 6; i++) await a("POST", url, { label: "More", data: jpeg });
+    assert.equal((await a("POST", url, { label: "Ninth", data: jpeg })).status, 409);
+    assert.equal((await a("DELETE", `${url}/${name}`)).status, 200);
+    assert.equal((await a("GET", `/api/runs/${run.id}/image/${name}`)).status, 404);
+  }));
+
+test("slides go to Instagram in order, as one carousel, only when asked", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const me = (await a("GET", "/api/me")).body.user;
+    const run = await analysed(a);
+    await a("POST", "/api/post-ideas", { runId: run.id });
+    const [idea] = (await a("GET", "/api/post-ideas")).body;
+    await a("POST", "/api/slideshows", { ideaId: idea.id });
+    const [show] = await until<any>(a, "/api/slideshows", (list) => list[0].status === "ready");
+    app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, 'instagram', '@maker', ?, ?)", me.id, app.db.seal({ accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: "ca_i", accountId: "178", label: "@maker" }), new Date().toISOString());
+
+    const executed: { tool: string; args: any }[] = [];
+    const uploads: string[] = [];
+    let refuse = false;
+    composioReply = (url, body) => {
+      if (url.endsWith("/files/upload/request")) return Response.json({ key: body.filename, new_presigned_url: "https://backend.composio.dev/upload-slot" });
+      if (url.endsWith("/upload-slot")) {
+        uploads.push(Buffer.from(body).toString());
+        return new Response("", { status: 200 });
+      }
+      const tool = url.split("/").pop()!;
+      executed.push({ tool, args: body.arguments });
+      if (refuse) return Response.json({ successful: false, error: "Only photo or video can be accepted" });
+      if (tool === "INSTAGRAM_GET_IG_MEDIA") return Response.json({ successful: true, data: { permalink: "https://www.instagram.com/p/abc/" } });
+      return Response.json({ successful: true, data: { id: body.arguments.image_file ? `for-${body.arguments.image_file.s3key}` : "parent" } });
+    };
+    try {
+      assert.equal(executed.length, 0);
+      const sent = await a("POST", `/api/slideshows/${show.id}/publish`, { caption: "Ship it #launch" });
+      assert.deepEqual(sent.body, { url: "https://www.instagram.com/p/abc/" });
+      assert.deepEqual(uploads.sort(), ["feed1", "feed2", "feed3"], "Instagram gets the 4:5 slides");
+      const parent = executed.find((e) => e.args.media_type === "CAROUSEL")!;
+      assert.deepEqual(parent.args.children, ["for-slide-1.jpg", "for-slide-2.jpg", "for-slide-3.jpg"]);
+      assert.equal(parent.args.caption, "Ship it %23launch");
+      const child = executed.find((e) => e.args.image_file?.s3key === "slide-3.jpg")!;
+      assert.deepEqual([child.args.is_carousel_item, child.args.alt_text], [true, "Timer tracks focus time"]);
+      assert.equal(executed.find((e) => e.tool === "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH")!.args.creation_id, "parent");
+      assert.equal((await a("GET", "/api/slideshows")).body[0].posts.length, 1);
+
+      const before = (await a("GET", "/api/me")).body.usage.post.used;
+      refuse = true;
+      const failed = await a("POST", `/api/slideshows/${show.id}/publish`);
+      assert.equal(failed.status, 502);
+      assert.match(failed.body.error, /Only photo or video/);
+      assert.equal((await a("GET", "/api/me")).body.usage.post.used, before);
+    } finally {
+      composioReply = undefined;
+    }
   }));

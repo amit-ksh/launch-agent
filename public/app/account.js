@@ -46,7 +46,7 @@ const APPS = {
   linkedin: ["LinkedIn", "Publishes posts"],
   reddit: ["Reddit", "Publishes posts and reads comments"],
   youtube: ["YouTube", "Publishes demo videos and reads comments"],
-  instagram: ["Instagram", "Publishes demo videos and reads comments (professional accounts)"],
+  instagram: ["Instagram", "Publishes demo videos and slides, and reads comments (professional accounts)"],
 };
 
 let paddleReady;
@@ -73,7 +73,7 @@ export async function account(ctx) {
   if (ctx.query.get("connect") === "done") toast("Connected");
   if (ctx.query.get("connect") === "failed") toast("The connection did not work. Try again", true);
 
-  const names = { analysis: "Analyses", video: "Videos", post: "Published posts", ai: "AI actions" };
+  const names = { analysis: "Analyses", video: "Videos", slideshow: "Slideshows", post: "Published posts", ai: "AI actions" };
   const usage = el("section", { className: "card stack" },
     el("h2", { textContent: me.plan === "open" ? "Early access" : `${me.plan[0].toUpperCase()}${me.plan.slice(1)} plan` }),
     el("p", { className: "muted", textContent: me.plan === "open" ? "Every feature is on, with daily limits." : "Your limits and what you have used." }),
@@ -99,7 +99,7 @@ export async function account(ctx) {
         plan("Launch kit", "$19 once", "Full kit for one product.", repos.length
           ? el("div", { className: "stack" }, product, button("Buy kit", () => checkout(paddle.prices.kit, { repo: product.value }), "btn tang"))
           : link("Analyze first", "#/launch")),
-        plan("Pro", "$19 / month", "30 posts, 4 videos, inbox and ideas.", me.plan === "pro" ? chip("Your plan", "mint") : button("Choose Pro", () => checkout(paddle.prices.pro, {}))),
+        plan("Pro", "$19 / month", "30 posts, 20 slideshows, 4 videos, inbox and ideas.", me.plan === "pro" ? chip("Your plan", "mint") : button("Choose Pro", () => checkout(paddle.prices.pro, {}))),
         plan("Studio", "$39 / month", "3 products and higher limits.", me.plan === "studio" ? chip("Your plan", "mint") : button("Choose Studio", () => checkout(paddle.prices.studio, {})))),
       el("p", { className: "row" }, button("Manage billing", async () => {
         location.href = (await api("/api/billing/portal", { method: "POST" })).url;

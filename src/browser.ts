@@ -36,7 +36,7 @@ export async function capture(url: string): Promise<Capture> {
   const browser = await launch();
   try {
     const shoot = async (width: number, height: number, isMobile: boolean) => {
-      const context = await browser.newContext({ viewport: { width, height }, isMobile, serviceWorkers: "block" });
+      const context = await browser.newContext({ viewport: { width, height }, isMobile, deviceScaleFactor: isMobile ? 2 : 1, serviceWorkers: "block" });
       await guardNetwork(context);
       const page = await context.newPage();
       await page.goto(url, { waitUntil: "load", timeout: 30_000 });

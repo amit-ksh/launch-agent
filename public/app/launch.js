@@ -62,7 +62,7 @@ async function detail(ctx) {
   if (busy(run)) ctx.later(ctx.reload);
 
   const remove = button("Delete", async () => {
-    if (!(await ask({ title: "Delete this analysis?", text: "Its screenshots, drafts and videos go too.", yes: "Delete" }))) return;
+    if (!(await ask({ title: "Delete this analysis?", text: "Its screenshots, drafts, videos and slides go too.", yes: "Delete" }))) return;
     await api(`/api/runs/${run.id}`, { method: "DELETE" });
     toast("Deleted");
     location.hash = "#/launch";
@@ -105,7 +105,7 @@ function claims(ctx, run) {
   const { profile } = run;
   const boxes = [];
   const rows = profile.claims.map((claim) => {
-    const box = el("input", { type: "checkbox", checked: true, value: claim.id });
+    const box = el("input", { type: "checkbox", checked: !run.excluded?.includes(claim.id), value: claim.id });
     boxes.push(box);
     return el("label", { className: "claim" }, box,
       el("span", {}, el("span", { className: "claim-text", textContent: claim.text }), el("q", { textContent: claim.quote }),
@@ -178,7 +178,7 @@ function kit(ctx, run) {
       ? el("section", { className: "card pink locked stack" }, el("h2", { textContent: "This is your preview" }),
           el("p", { textContent: "The full kit is written and waiting: README, landing copy, every channel and the demo script." }),
           el("p", { className: "row" }, link("Unlock the kit", `#/account?repo=${encodeURIComponent(run.repo)}`, "btn")))
-      : el("div", { className: "row between" }, saved, el("div", { className: "row" }, download, link("Make a video", `#/videos?run=${run.id}`, "btn tang"))),
+      : el("div", { className: "row between" }, saved, el("div", { className: "row" }, download, link("Make slides", `#/slides?run=${run.id}`, "btn"), link("Make a video", `#/videos?run=${run.id}`, "btn tang"))),
     sections,
     el("p", { className: "muted", textContent: "Read every draft before you publish it." }),
     external("Open your app", run.appUrl),

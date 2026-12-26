@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: D; src: url(__DISPLAY_FONT__); font-weight: 200 800; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { width: 100vw; height: 100vh; overflow: hidden; font-family: D, sans-serif; color: var(--ink); background: var(--back); }
+.slide { position: absolute; inset: 0; display: none; flex-direction: column; justify-content: center; gap: 56px; }
+.slide.on { display: flex; }
+/* On TikTok the caption covers the bottom and the buttons cover the right edge, so nothing is placed there. */
+.tall .slide { padding: 200px 130px 400px 90px; }
+.feed .slide { padding: 90px; }
+.text { font-weight: 800; letter-spacing: -0.035em; line-height: 1.06; text-wrap: balance; overflow-wrap: anywhere; }
+.slide.first .text { letter-spacing: -0.045em; line-height: .98; }
+.slide.shot { justify-content: flex-start; }
+.stage { flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; }
+.frame { overflow: hidden; border: 12px solid var(--edge); border-radius: 40px; background: #fff; box-shadow: 0 40px 80px -30px rgb(20 8 35 / 55%); }
+.frame img { display: block; width: 100%; height: 100%; }
+.pill { align-self: flex-start; max-width: 100%; padding: 22px 44px; font-size: 44px; font-weight: 800; border-radius: 99px; color: var(--pill-ink); background: var(--pill); overflow-wrap: anywhere; }
+.next { width: 132px; height: 84px; display: grid; place-items: center; border-radius: 99px; background: var(--pill); color: var(--pill-ink); }
+.next svg { width: 56px; height: 56px; }
+</style>
+<body></body>
+<script>
+const data = __DATA__;
+const INK = "#1d0b33", PAPER = "#fffdf8", PLUM = "#2a0f47", BUTTER = "#ffe257", TANG = "#ff6a2b";
+const LOOKS = {
+  bright: { backs: [BUTTER, "#ff9fe0", "#baf2d3", "#cfe1ff"], ink: INK, edge: INK, pill: PLUM, pillInk: BUTTER },
+  paper: { backs: ["#faf5ec"], ink: INK, edge: INK, pill: TANG, pillInk: INK },
+  night: { backs: [PLUM], ink: PAPER, edge: "#6a3fa3", pill: BUTTER, pillInk: INK },
+};
+const look = LOOKS[data.look] ?? LOOKS.bright;
+const el = (cls, text) => Object.assign(document.createElement("div"), { className: cls, textContent: text ?? "" });
+
+const nodes = data.slides.map((slide, i) => {
+  const first = i === 0;
+  const last = i === data.slides.length - 1;
+  const root = el(`slide${first ? " first" : ""}${slide.picture ? " shot" : ""}`);
+  const text = el("text", slide.text);
+  root.append(text);
+  let img;
+  if (slide.picture) {
+    const stage = el("stage");
+    const frame = el("frame");
+    img = document.createElement("img");
+    img.src = data.shots[slide.picture];
+    frame.append(img);
+    stage.append(frame);
+    root.append(stage);
+  }
+  if (first && !last) {
+    const next = el("next");
+    next.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M13 5l7 7-7 7"/></svg>';
+    root.append(next);
+  }
+  if (last) root.append(el("pill", data.address));
+  document.body.append(root);
+  return { root, text, img, first };
+});
+
+const set = (name, value) => document.documentElement.style.setProperty(name, value);
+
+window.show = async (index, size) => {
+  document.body.className = size;
+  set("--back", look.backs[index % look.backs.length]);
+  set("--ink", look.ink);
+  set("--edge", look.edge);
+  set("--pill", look.pill);
+  set("--pill-ink", look.pillInk);
+  nodes.forEach(({ root }, i) => root.classList.toggle("on", i === index));
+  const { root, text, img, first } = nodes[index];
+  if (img) await img.decode();
+
+  // The largest type that fits: a hook may fill the slide, text above a picture gets a third of it.
+  const box = getComputedStyle(root);
+  const space = root.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom);
+  const room = img ? space * 0.34 : space * 0.72;
+  let type = img ? 84 : first ? 150 : 112;
+  do text.style.fontSize = `${type}px`; while ((text.offsetHeight > room || text.scrollWidth > text.clientWidth) && (type -= 4) > 36);
+
+  if (img) {
+    // The whole picture is shown, never cropped.
+    const stage = img.parentElement.parentElement;
+    const border = 24;
+    const scale = Math.min((stage.clientWidth - border) / img.naturalWidth, (stage.clientHeight - border) / img.naturalHeight);
+    img.parentElement.style.width = `${img.naturalWidth * scale + border}px`;
+    img.parentElement.style.height = `${img.naturalHeight * scale + border}px`;
+  }
+};
+</script>

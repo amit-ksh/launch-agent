@@ -5,6 +5,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "./browser.ts";
+import { keptClaims } from "./slides.ts";
 import type { Run } from "./types.ts";
 
 export interface Scene {
@@ -21,7 +22,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 export function buildScenes(run: Run): Scene[] {
   const profile = run.profile!;
-  const claims = profile.claims.slice(0, 3);
+  const claims = keptClaims(run).slice(0, 3);
   return [
     { kind: "title", heading: profile.name, line: clip(profile.oneLiner, 110), seconds: 3.5 },
     ...(run.screenshots.length ? [{ kind: "screen" as const, heading: "Here it is", line: clip(run.kit?.headline.text ?? profile.oneLiner, 90), seconds: 5 }] : []),

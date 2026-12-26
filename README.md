@@ -40,7 +40,7 @@ The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It
    For Composio, also set the project's verifier URL to `PUBLIC_URL/connect/composio/verify`. It covers the whole Composio project, so use a project of its own.
 4. Run it as a service: `sprite-env services create web --cmd node --args --env-file=.env,--experimental-strip-types,src/server.ts --http-port 8080`
 5. Make the URL public: `fly sprites config update --url-auth public`
-6. A sleeping Sprite sends nothing: add an automation that wakes it every few minutes if you schedule posts.
+6. A sleeping Sprite sends nothing. A post over an hour late is held for its author, not sent. To send on time, add a wake-up with `fly sprites automations create <name> <job> --cron '<time>' --wake`; each wake-up uses a little of your allowance.
 
 ## What has and has not been tested
 

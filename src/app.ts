@@ -530,12 +530,18 @@ export function createApp(config: Config, deps: AppDeps) {
     return { ok: true };
   });
 
+  const LATE = 3_600_000;
   /** Sends approved posts whose time has come, for connected accounts. */
   async function publishDue(): Promise<void> {
     const due = db.all<PostRow>("SELECT * FROM posts WHERE status = 'scheduled' AND scheduled_at <= ? ORDER BY scheduled_at LIMIT 10", Date.now());
     for (const post of due) {
       const provider = providerFor(post.channel);
       if (!provider || provider === "reddit" || !connection(post.user_id, provider)) continue; // stays "due" for the user to post
+      // A server that was asleep must not send old news: a post this late waits for its author.
+      if (Date.now() - post.scheduled_at! > LATE) {
+        db.run("UPDATE posts SET status = 'failed', error = ? WHERE id = ? AND status = 'scheduled'", "Not sent: the app was not running at the set time. Publish it now or pick a new time.", post.id);
+        continue;
+      }
       try {
         await publishPost(post);
       } catch (error) {
@@ -819,7 +825,12 @@ export function createApp(config: Config, deps: AppDeps) {
       user: ctx.user,
       plan: plan.id,
       inbox: plan.inbox,
-      usage: Object.fromEntries((["analysis", "video", "post", "ai"] as const).map((kind) => [kind, { used: billing.used(ctx.user.id, kind), limit: plan.limits[kind], period: plan.period }])),
+      usage: Object.fromEntries((["analysis", "video", "post", "ai"] as const).map((kind) => [kind, {
+        used: billing.used(ctx.user.id, kind),
+        // A launch kit comes with a video, on top of the plan.
+        limit: plan.limits[kind] + (kind === "video" && db.get("SELECT 1 FROM purchases WHERE user_id = ?", ctx.user.id) ? 1 : 0),
+        period: plan.period,
+      }])),
     };
   });
 

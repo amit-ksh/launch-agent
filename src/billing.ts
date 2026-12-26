@@ -59,7 +59,7 @@ export function createBilling(db: Db, config: Config, fetchImpl: typeof fetch = 
   function spend(userId: string, kind: Kind, bonus = 0): void {
     const plan = planFor(userId);
     if (used(userId, kind) >= plan.limits[kind] + bonus) {
-      throw new HttpError(402, `You have used all your ${LABELS[kind]} for this ${plan.period}`);
+      throw new HttpError(402, plan.limits[kind] + bonus === 0 ? `Your plan does not include ${LABELS[kind]} for this` : `You have used all your ${LABELS[kind]} for this ${plan.period}`);
     }
     db.run(
       "INSERT INTO usage (user_id, period, kind, n) VALUES (?, ?, ?, 1) ON CONFLICT(user_id, period, kind) DO UPDATE SET n = n + 1",

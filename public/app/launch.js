@@ -14,7 +14,7 @@ async function list(ctx) {
   } catch {}
 
   const repo = el("input", { required: true, placeholder: "owner/name or GitHub link", value: pending.repo ?? "" });
-  const appUrl = el("input", { required: true, type: "url", placeholder: "https://yourapp.com", value: pending.appUrl ?? "" });
+  const appUrl = el("input", { required: true, type: "text", inputMode: "url", autocapitalize: "off", spellcheck: false, placeholder: "yourapp.com", value: pending.appUrl ?? "" });
   const submit = withIcon(el("button", { className: "btn tang", textContent: "Analyze" }), "Start");
   const form = el("form", { className: "card butter" },
     el("h2", { textContent: pending.repo ? "Ready when you are" : "New analysis" }),
@@ -33,6 +33,13 @@ async function list(ctx) {
       submit.removeAttribute("aria-busy");
     }
   };
+
+  if (pending.go) {
+    // Once only, so a failure or a reload never starts it again by itself.
+    sessionStorage.setItem("pending-run", JSON.stringify({ repo: pending.repo, appUrl: pending.appUrl }));
+    const start = (tries) => (form.isConnected ? form.requestSubmit() : tries && ctx.alive() && setTimeout(start, 100, tries - 1));
+    setTimeout(start, 100, 20);
+  }
 
   const tone = { done: "mint", ready: "butter", failed: "pink", analyzing: "", writing: "" };
   const status = { done: "Kit ready", ready: "Check the claims", failed: "Failed", analyzing: "Working", writing: "Writing" };

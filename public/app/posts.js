@@ -177,6 +177,6 @@ export async function posts(ctx) {
     shown.length
       ? el("div", {}, shown.map((post) => card(ctx, post)))
       : empty("calendar", "Nothing here", "Write a post above, or send drafts over from your launch kit."),
-    manual ? el("p", { className: "muted", textContent: "No account connected: “Open” fills in the site's own compose box for you. Connect X or LinkedIn in Account to publish from here." }) : null,
+    manual ? el("p", { className: "muted", textContent: "No account connected: “Open” fills in the site's own compose box for you. Connect X, LinkedIn or Reddit in Account to publish from here." }) : null,
   ];
 }

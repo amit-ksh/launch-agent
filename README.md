@@ -61,6 +61,10 @@ Not tested against the real service: the Claude API and connector route, WorkOS,
 - Only approved posts are sent.
 - Known limits: email addresses are not verified in password mode; signup counts from the tracking pixel can be inflated; limits are kept in one server's memory.
 
+## Numbers
+
+`pnpm stats` shows accounts, who ran an analysis, who pays and who came back. On the Sprite: `fly sprites exec -o personal -s dev-launch-kit -- bash -lc "cd /home/sprite/launch-agent && node --env-file=.env --experimental-strip-types src/stats.ts"`
+
 ## Develop
 
 ```sh

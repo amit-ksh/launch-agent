@@ -92,6 +92,7 @@ export function createBilling(db: Db, config: Config, fetchImpl: typeof fetch = 
            ON CONFLICT(id) DO UPDATE SET plan = excluded.plan, status = excluded.status, period_end = excluded.period_end, occurred_at = excluded.occurred_at`,
           data.id, owner, plan, data.status, data.customer_id, data.current_billing_period?.ends_at ?? null, event.occurred_at,
         );
+        db.run("INSERT OR IGNORE INTO first_paid (user_id, at) VALUES (?, ?)", owner, event.occurred_at);
       }
     } else if (event.event_type === "transaction.completed" && known && priceIds.includes(paddle!.prices.kit)) {
       db.run(

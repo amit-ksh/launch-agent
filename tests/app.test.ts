@@ -8,6 +8,7 @@ import { createApp, type AppDeps } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { extractPage } from "../src/sources/page.ts";
 import { parsePasted } from "../src/studio.ts";
+import { stats } from "../src/stats.ts";
 import { composeUrl, postLength } from "../src/social.ts";
 import { checkKit, verifyClaims } from "../src/verify.ts";
 import { buildScenes, captions } from "../src/video.ts";
@@ -633,4 +634,23 @@ test("a reply is sent only for a fetched comment, once, and within the service's
     } finally {
       composioReply = undefined;
     }
+  }));
+
+test("the target numbers count people who tried, paid and came back", () =>
+  withApp({}, async (app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    await analysed(a);
+    await a("GET", "/api/me");
+    await b("GET", "/api/me");
+    const id = (await a("GET", "/api/me")).body.user.id;
+    const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    app.db.run("INSERT INTO subscriptions (id, user_id, plan, status, customer_id, occurred_at) VALUES ('s1', ?, 'pro', 'active', 'c', ?)", id, month);
+    app.db.run("INSERT INTO first_paid (user_id, at) VALUES (?, ?)", id, month);
+    const s = stats(app.db);
+    assert.deepEqual(
+      [s.accounts, s.triedIt, s.paying, s.subscribers, s.usedThisWeek, s.subscribedTwoWeeksAgo, s.ofThoseStillActive],
+      [2, 1, 1, 1, 2, 1, 1],
+    );
+    assert.equal(s.usage.analysis, 1);
   }));

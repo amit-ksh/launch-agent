@@ -5,7 +5,7 @@ import type { Config } from "./config.ts";
 import { now, type Db } from "./db.ts";
 import { HttpError, type Router } from "./http.ts";
 
-export type Kind = "analysis" | "video" | "post" | "linkPost" | "ai";
+export type Kind = "analysis" | "video" | "slideshow" | "post" | "linkPost" | "ai";
 
 export interface Plan {
   id: "open" | "free" | "pro" | "studio";
@@ -17,13 +17,13 @@ export interface Plan {
 }
 
 export const PLANS: Record<Plan["id"], Plan> = {
-  open: { id: "open", period: "day", limits: { analysis: 10, video: 6, post: 100, linkPost: 20, ai: 40 }, fullKit: true, inbox: true, products: 100 },
-  free: { id: "free", period: "month", limits: { analysis: 3, video: 0, post: 5, linkPost: 0, ai: 5 }, fullKit: false, inbox: false, products: 1 },
-  pro: { id: "pro", period: "month", limits: { analysis: 20, video: 4, post: 30, linkPost: 5, ai: 200 }, fullKit: true, inbox: true, products: 1 },
-  studio: { id: "studio", period: "month", limits: { analysis: 60, video: 15, post: 120, linkPost: 20, ai: 800 }, fullKit: true, inbox: true, products: 3 },
+  open: { id: "open", period: "day", limits: { analysis: 10, video: 6, slideshow: 20, post: 100, linkPost: 20, ai: 40 }, fullKit: true, inbox: true, products: 100 },
+  free: { id: "free", period: "month", limits: { analysis: 3, video: 0, slideshow: 1, post: 5, linkPost: 0, ai: 5 }, fullKit: false, inbox: false, products: 1 },
+  pro: { id: "pro", period: "month", limits: { analysis: 20, video: 4, slideshow: 20, post: 30, linkPost: 5, ai: 200 }, fullKit: true, inbox: true, products: 1 },
+  studio: { id: "studio", period: "month", limits: { analysis: 60, video: 15, slideshow: 60, post: 120, linkPost: 20, ai: 800 }, fullKit: true, inbox: true, products: 3 },
 };
 
-const LABELS: Record<Kind, string> = { analysis: "analyses", video: "videos", post: "published posts", linkPost: "posts with links on X", ai: "AI actions" };
+const LABELS: Record<Kind, string> = { analysis: "analyses", video: "videos", slideshow: "slideshows", post: "published posts", linkPost: "posts with links on X", ai: "AI actions" };
 
 export function verifyPaddleSignature(raw: string, header: string, secret: string, nowSeconds = Date.now() / 1000): boolean {
   const parts = header.split(";").map((part) => part.split("="));

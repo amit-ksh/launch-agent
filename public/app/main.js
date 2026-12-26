@@ -2,11 +2,12 @@ import { $, api, el, toast } from "./core.js";
 import { home } from "./home.js";
 import { launch } from "./launch.js";
 import { videos } from "./videos.js";
+import { slides } from "./slides.js";
 import { posts } from "./posts.js";
 import { ideas, inbox } from "./inbox.js";
 import { account, links } from "./account.js";
 
-const views = { home, launch, videos, posts, inbox, ideas, links, account };
+const views = { home, launch, videos, slides, posts, inbox, ideas, links, account };
 export const state = { me: null, config: null };
 let visit = 0;
 let timer;

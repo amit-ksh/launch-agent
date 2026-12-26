@@ -188,20 +188,52 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
       if (!id) throw new Error("YouTube did not confirm the upload. Check your channel before trying again");
       return { id, url: `https://youtu.be/${id}` };
     }
-    const me = token.accountId ?? String((await via.execute(userId, account, "INSTAGRAM_GET_USER_INFO", { ig_user_id: "me" })).id ?? "");
-    if (!me) throw new Error("Instagram did not say who you are. It needs a professional account");
+    const me = await instagramId(userId, token);
     const file = await via.upload("instagram", "INSTAGRAM_POST_IG_USER_MEDIA", "launch-demo.mp4", "video/mp4", video.data);
-    // Composio asks for "#" to be written as %23 in captions.
     const container = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA", {
-      ig_user_id: me, media_type: "REELS", video_file: file, caption: video.description.replace(/#/g, "%23"), share_to_feed: true,
+      ig_user_id: me, media_type: "REELS", video_file: file, caption: instagramCaption(video.description), share_to_feed: true,
     }, 120_000);
-    const published = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH", { ig_user_id: me, creation_id: String(container.id), max_wait_seconds: 180 }, 240_000);
+    return publishContainer(userId, token, me, String(container.id));
+  }
+
+  // Composio asks for "#" to be written as %23 in captions.
+  const instagramCaption = (text: string) => text.replace(/#/g, "%23");
+
+  async function instagramId(userId: string, token: Token): Promise<string> {
+    const me = token.accountId ?? String((await composioFor(token).execute(userId, token.composio!, "INSTAGRAM_GET_USER_INFO", { ig_user_id: "me" })).id ?? "");
+    if (!me) throw new Error("Instagram did not say who you are. It needs a professional account");
+    return me;
+  }
+
+  /** Makes a prepared Instagram post public */
+  async function publishContainer(userId: string, token: Token, me: string, container: string): Promise<{ id: string; url: string }> {
+    const via = composioFor(token);
+    const account = token.composio!;
+    const published = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH", { ig_user_id: me, creation_id: container, max_wait_seconds: 180 }, 240_000);
     const id = String(published.id ?? "");
     if (!id) throw new Error("Instagram did not confirm the post. Check your profile before trying again");
     // The link to the post itself. It is already published, so a failed lookup only means a plainer link.
     const media = await via.execute(userId, account, "INSTAGRAM_GET_IG_MEDIA", { ig_media_id: id, fields: "permalink" }).catch(() => ({}) as any);
     const url = String(media.permalink ?? "");
     return { id, url: url.startsWith("https://www.instagram.com/") ? url : "https://www.instagram.com/" };
+  }
+
+  /** Sends finished slides as one Instagram carousel. Only ever called from the publish button. */
+  async function publishCarousel(userId: string, token: Token, post: { caption: string; slides: { data: Buffer; alt: string }[] }): Promise<{ id: string; url: string }> {
+    const via = composioFor(token);
+    const account = token.composio!;
+    const me = await instagramId(userId, token);
+    // Each slide becomes a container of its own first. Their order here is the order people swipe.
+    const children = await Promise.all(post.slides.map(async ({ data, alt }, i) => {
+      const file = await via.upload("instagram", "INSTAGRAM_POST_IG_USER_MEDIA", `slide-${i + 1}.jpg`, "image/jpeg", data);
+      const child = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA", { ig_user_id: me, image_file: file, is_carousel_item: true, alt_text: alt.slice(0, 1000) }, 120_000);
+      if (!child.id) throw new Error(`Instagram did not accept slide ${i + 1}`);
+      return String(child.id);
+    }));
+    const container = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA", {
+      ig_user_id: me, media_type: "CAROUSEL", children, caption: instagramCaption(post.caption),
+    }, 120_000);
+    return publishContainer(userId, token, me, String(container.id));
   }
 
   /** The connection to keep once Composio says the account is signed in */
@@ -334,7 +366,7 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     }
   }
 
-  return { via, authorize, exchange, fresh, publish, publishVideo, sendReply, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
+  return { via, authorize, exchange, fresh, publish, publishVideo, publishCarousel, sendReply, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
 }
 
 export type Social = ReturnType<typeof createSocial>;

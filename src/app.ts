@@ -11,11 +11,13 @@ import { parsePublicUrl } from "./net/guard.ts";
 import { analyze, writeKit, type Deps } from "./pipeline.ts";
 import { composioUser, type ComposioApp } from "./composio.ts";
 import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PRIVACY, PROVIDERS, redditPostId, REPLIES, type Channel, type Provider, type Token } from "./social.ts";
+import { cleanSlides, keptClaims, LOOKS, MAX_CAPTION, MIN_SLIDES, renderSlides, slideFile, SIZES, writeIdeas, type Look, type Size } from "./slides.ts";
 import { parseRepo } from "./sources/github.ts";
 import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
-import type { Kit, Model, Run } from "./types.ts";
-import { checkKit } from "./verify.ts";
+import type { Idea, Kit, Model, Run, Slide } from "./types.ts";
+import { checkKit, checkSlides } from "./verify.ts";
 import { captions, deepgramSpeaker, renderVideo, type Format, type Speak } from "./video.ts";
+import { zip } from "./zip.ts";
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const MAX_ACTIVE = 2;
@@ -28,6 +30,7 @@ export interface AppDeps {
   model: Model;
   fastModel: Model;
   render?: typeof renderVideo;
+  renderSlides?: typeof renderSlides;
   speak?: Speak;
   fetchImpl?: typeof fetch;
 }
@@ -37,6 +40,11 @@ interface PostRow {
   scheduled_at: number | null; published_at: number | null; external_id: string | null; url: string | null; error: string | null; created_at: string;
 }
 interface VideoRow { id: string; user_id: string; run_id: string; format: Format; status: string; step: string; error: string | null; seconds: number | null; voice: number; created_at: string }
+interface IdeaRow { id: string; run_id: string; data: string; created_at: string }
+interface SlideshowRow { id: string; run_id: string; data: string; status: string; step: string; error: string | null; created_at: string }
+interface Slideshow { format: string; slides: Slide[]; caption: string; look: Look; warnings: string[] }
+
+const MAX_PICTURES = 8;
 
 export function createApp(config: Config, deps: AppDeps) {
   const db = new Db(config.dataDir, config.secret);
@@ -46,6 +54,7 @@ export function createApp(config: Config, deps: AppDeps) {
   const social = createSocial(config, fetchImpl);
   const speak = deps.speak ?? (config.deepgram ? deepgramSpeaker(config.deepgram, fetchImpl) : undefined);
   const render = deps.render ?? renderVideo;
+  const drawSlides = deps.renderSlides ?? renderSlides;
   const router = new Router();
 
   // Long jobs: one per id, a few at a time, at most one per user.
@@ -160,6 +169,8 @@ export function createApp(config: Config, deps: AppDeps) {
       throw error;
     }
     delete run.error;
+    // Remembered, so ideas, slides and videos leave the same claims out.
+    run.excluded = run.profile.claims.map((claim) => claim.id).filter((id) => excluded.has(id));
     run.status = "writing";
     background(run.id, () => writeKit(run, claims, { model: deps.model, save: saveRun(ctx.user.id) }), async (error) => {
       Object.assign(run, { status: "ready", error: error.message });
@@ -189,17 +200,58 @@ export function createApp(config: Config, deps: AppDeps) {
 
   router.add("GET", "/api/runs/:id/image/:name", async (ctx) => {
     const run = loadRun(ctx.user.id, ctx.params.id);
-    if (!run.screenshots.includes(ctx.params.name)) throw new HttpError(404, "Not found");
-    await sendFile(ctx.res, path.join(runDir(run.id), ctx.params.name), "image/png");
+    const { name } = ctx.params;
+    const added = run.pictures?.some((picture) => picture.name === name);
+    if (!added && !run.screenshots.includes(name)) throw new HttpError(404, "Not found");
+    await sendFile(ctx.res, path.join(runDir(run.id), name), added ? "image/jpeg" : "image/png");
+  });
+
+  // The screenshots show only the top of the page, so a developer can add screens of their own.
+  router.add("POST", "/api/runs/:id/pictures", async (ctx) => {
+    const body = await ctx.body();
+    const label = String(body.label ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!label) throw new HttpError(400, "Say what the picture shows");
+    const data = Buffer.from(String(body.data ?? ""), "base64");
+    if (data.length < 100 || data.readUIntBE(0, 3) !== 0xffd8ff) throw new HttpError(400, "That picture could not be read");
+    const room = (run: Run) => {
+      if (!run.profile) throw new HttpError(409, "Analyze the product first");
+      if ((run.pictures?.length ?? 0) >= MAX_PICTURES) throw new HttpError(409, `Up to ${MAX_PICTURES} pictures. Remove one first`);
+    };
+    room(loadRun(ctx.user.id, ctx.params.id));
+    const name = `added-${randomBytes(6).toString("hex")}.jpg`;
+    await saveImage(ctx.params.id, name, data);
+    // Read again after the write, so two uploads at once do not undo each other.
+    const run = loadRun(ctx.user.id, ctx.params.id);
+    try {
+      room(run);
+    } catch (error) {
+      await rm(path.join(runDir(run.id), name), { force: true });
+      throw error;
+    }
+    run.pictures = [...(run.pictures ?? []), { name, label }];
+    await saveRun(ctx.user.id)(run);
+    return { name };
+  }, { maxBytes: 3_000_000 });
+  router.add("DELETE", "/api/runs/:id/pictures/:name", async (ctx) => {
+    const run = loadRun(ctx.user.id, ctx.params.id);
+    const { name } = ctx.params;
+    if (!run.pictures?.some((picture) => picture.name === name)) throw new HttpError(404, "Not found");
+    if (active.size && [...active.values()].some((job) => job.userId === ctx.user.id)) throw new HttpError(409, "Wait for your current job to finish");
+    run.pictures = run.pictures.filter((picture) => picture.name !== name);
+    await saveRun(ctx.user.id)(run);
+    await rm(path.join(runDir(run.id), name), { force: true });
+    return { deleted: true };
   });
 
   router.add("DELETE", "/api/runs/:id", async (ctx) => {
     const run = loadRun(ctx.user.id, ctx.params.id);
     const videos = db.all<{ id: string }>("SELECT id FROM videos WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
-    if (active.has(run.id) || videos.some((v) => active.has(v.id))) throw new HttpError(409, "Wait for the run to finish");
+    const shows = db.all<{ id: string }>("SELECT id FROM slideshows WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
+    if (active.has(run.id) || [...videos, ...shows].some((job) => active.has(job.id))) throw new HttpError(409, "Wait for the run to finish");
+    for (const show of shows) await rm(showDir(show.id), { recursive: true, force: true });
     for (const video of videos) await rm(path.join(config.dataDir, "videos", video.id), { recursive: true, force: true });
     db.run("DELETE FROM videos WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
-    db.run("DELETE FROM runs WHERE id = ? AND user_id = ?", run.id, ctx.user.id);
+    db.run("DELETE FROM runs WHERE id = ? AND user_id = ?", run.id, ctx.user.id); // its ideas and slideshows cascade
     await rm(runDir(run.id), { recursive: true, force: true });
     return { deleted: true };
   });
@@ -302,6 +354,159 @@ export function createApp(config: Config, deps: AppDeps) {
     if (active.has(video.id)) throw new HttpError(409, "Wait for the video to finish");
     db.run("DELETE FROM videos WHERE id = ?", video.id);
     await rm(videoDir(video.id), { recursive: true, force: true });
+    return { deleted: true };
+  });
+
+  // ---- post ideas and slideshows -------------------------------------------
+  const showDir = (id: string) => path.join(config.dataDir, "slideshows", id);
+  const loadIdea = (ctx: Ctx, id: string) => {
+    const row = db.get<IdeaRow>("SELECT * FROM post_ideas WHERE id = ? AND user_id = ?", id, ctx.user.id);
+    if (!row) throw new HttpError(404, "Idea not found");
+    return row;
+  };
+  const loadShow = (ctx: Ctx) => {
+    const row = db.get<SlideshowRow>("SELECT * FROM slideshows WHERE id = ? AND user_id = ?", ctx.params.id, ctx.user.id);
+    if (!row) throw new HttpError(404, "Slideshow not found");
+    return { row, show: JSON.parse(row.data) as Slideshow };
+  };
+
+  const postIdeas = (userId: string) =>
+    db.all<IdeaRow>("SELECT * FROM post_ideas WHERE user_id = ? ORDER BY created_at DESC, rowid LIMIT 60", userId)
+      .map((row) => ({ id: row.id, runId: row.run_id, createdAt: row.created_at, ...(JSON.parse(row.data) as Idea) }));
+  router.add("GET", "/api/post-ideas", (ctx) => {
+    const runs = new Map(userRuns(ctx.user.id).map((run) => [run.id, run]));
+    return postIdeas(ctx.user.id).map((idea) => {
+      const run = runs.get(idea.runId)!;
+      // Cleaned again on the way out: a claim or picture may have been removed since.
+      const slides = cleanSlides(idea.slides, run);
+      return { ...idea, slides, warnings: checkSlides(slides, idea.caption, keptClaims(run), run.profile!.name) };
+    });
+  });
+  router.add("POST", "/api/post-ideas", async (ctx) => {
+    const body = await ctx.body();
+    const run = loadRun(ctx.user.id, String(body.runId ?? ""));
+    if (!run.profile) throw new HttpError(409, "Analyze the product first");
+    if (!keptClaims(run).length) throw new HttpError(409, "Keep at least one claim first");
+    const id = randomUUID();
+    begin(id, ctx.user.id);
+    try {
+      billing.spend(ctx.user.id, "ai");
+      const used = postIdeas(ctx.user.id).filter((idea) => idea.runId === run.id).slice(0, 20).map((idea) => idea.slides[0].text);
+      const ideas = await writeIdeas(deps.model, run, { note: String(body.note ?? "").trim().slice(0, 500), used }).catch((error) => {
+        billing.refund(ctx.user.id, "ai");
+        throw new HttpError(502, `Writing ideas failed: ${error.message}`);
+      });
+      const at = now();
+      for (const idea of ideas) db.run("INSERT INTO post_ideas (id, user_id, run_id, data, created_at) VALUES (?, ?, ?, ?, ?)", randomUUID(), ctx.user.id, run.id, JSON.stringify(idea), at);
+      return { added: ideas.length };
+    } finally {
+      active.delete(id);
+    }
+  });
+  router.add("DELETE", "/api/post-ideas/:id", (ctx) => {
+    db.run("DELETE FROM post_ideas WHERE id = ?", loadIdea(ctx, ctx.params.id).id);
+    return { deleted: true };
+  });
+
+  const showPosts = (userId: string) => db.all<{ slideshow_id: string; provider: string; url: string; created_at: string }>("SELECT slideshow_id, provider, url, created_at FROM slideshow_posts WHERE user_id = ? ORDER BY created_at DESC", userId);
+  router.add("GET", "/api/slideshows", (ctx) => {
+    const sent = showPosts(ctx.user.id);
+    return db.all<SlideshowRow>("SELECT * FROM slideshows WHERE user_id = ? ORDER BY created_at DESC", ctx.user.id).map((row) => {
+      const stopped = row.status === "rendering" && !active.has(row.id);
+      return {
+        id: row.id, runId: row.run_id, createdAt: row.created_at, step: row.step, ...(JSON.parse(row.data) as Slideshow),
+        status: stopped ? "failed" : row.status,
+        error: stopped ? "Interrupted. Make it again." : row.error,
+        posts: sent.filter((post) => post.slideshow_id === row.id),
+      };
+    });
+  });
+  router.add("POST", "/api/slideshows", async (ctx) => {
+    const body = await ctx.body();
+    const idea = loadIdea(ctx, String(body.ideaId ?? ""));
+    const run = loadRun(ctx.user.id, idea.run_id);
+    const original = JSON.parse(idea.data) as Idea;
+    // What is drawn is what the person last saw on screen, with their edits.
+    const slides = cleanSlides(body.slides ?? original.slides, run);
+    if (slides.length < MIN_SLIDES) throw new HttpError(400, `A slideshow needs at least ${MIN_SLIDES} slides`);
+    const caption = String(body.caption ?? original.caption).trim();
+    if ([...caption].length > MAX_CAPTION) throw new HttpError(400, `The caption can have up to ${MAX_CAPTION} characters`);
+    const show: Slideshow = {
+      format: original.format, slides, caption,
+      look: LOOKS.find((look) => look === body.look) ?? "bright",
+      warnings: checkSlides(slides, caption, keptClaims(run), run.profile!.name),
+    };
+    const id = randomUUID();
+    begin(id, ctx.user.id);
+    try {
+      billing.spend(ctx.user.id, "slideshow");
+    } catch (error) {
+      active.delete(id);
+      throw error;
+    }
+    db.run("INSERT INTO slideshows (id, user_id, run_id, data, status, step, created_at) VALUES (?, ?, ?, ?, 'rendering', 'Starting', ?)", id, ctx.user.id, run.id, JSON.stringify(show), now());
+    background(
+      id,
+      async () => {
+        await mkdir(showDir(id), { recursive: true });
+        await drawSlides({
+          slides, look: show.look, address: run.appUrl.replace(/^https?:\/\//, "").replace(/\/$/, ""), imageDir: runDir(run.id), outDir: showDir(id),
+          onStep: (step) => void db.run("UPDATE slideshows SET step = ? WHERE id = ?", step, id),
+        });
+        db.run("UPDATE slideshows SET status = 'ready', step = 'Ready' WHERE id = ?", id);
+      },
+      (error) => {
+        billing.refund(ctx.user.id, "slideshow");
+        db.run("UPDATE slideshows SET status = 'failed', step = 'Failed', error = ? WHERE id = ?", error.message, id);
+      },
+    );
+    ctx.json({ id }, 202);
+  });
+  router.add("GET", "/api/slideshows/:id/slide/:name", async (ctx) => {
+    const { row, show } = loadShow(ctx);
+    const names = show.slides.flatMap((_, i) => (Object.keys(SIZES) as Size[]).map((size) => slideFile(size, i)));
+    if (!names.includes(ctx.params.name)) throw new HttpError(404, "Not found");
+    await sendFile(ctx.res, path.join(showDir(row.id), ctx.params.name), "image/jpeg");
+  });
+  const slideImages = (id: string, size: Size, count: number) => Promise.all(Array.from({ length: count }, (_, i) => readFile(path.join(showDir(id), slideFile(size, i)))));
+  router.add("GET", "/api/slideshows/:id/slides.zip", async (ctx) => {
+    const { row, show } = loadShow(ctx);
+    if (row.status !== "ready") throw new HttpError(409, "The slides are not ready yet");
+    const size: Size = ctx.url.searchParams.get("size") === "feed" ? "feed" : "tall";
+    const images = await slideImages(row.id, size, show.slides.length);
+    const file = zip([...images.map((data, i) => ({ name: `slide-${i + 1}.jpg`, data })), { name: "caption.txt", data: Buffer.from(show.caption) }]);
+    ctx.res.writeHead(200, { "content-type": "application/zip", "content-length": file.length, "cache-control": "private, no-cache", "content-disposition": `attachment; filename="slides-${size}.zip"` });
+    ctx.res.end(file);
+  });
+  router.add("POST", "/api/slideshows/:id/publish", async (ctx) => {
+    const { row, show } = loadShow(ctx);
+    if (row.status !== "ready") throw new HttpError(409, "The slides are not ready yet");
+    const held = connection(ctx.user.id, "instagram");
+    if (!held) throw new HttpError(409, "Connect Instagram first");
+    const caption = String((await ctx.body()).caption ?? show.caption).trim();
+    if ([...caption].length > MAX_CAPTION) throw new HttpError(400, `The caption can have up to ${MAX_CAPTION} characters`);
+    if (sending.has(row.id)) throw new HttpError(409, "Already publishing these slides");
+    sending.add(row.id);
+    try {
+      billing.spend(ctx.user.id, "post");
+      try {
+        const images = await slideImages(row.id, "feed", show.slides.length);
+        const sent = await social.publishCarousel(ctx.user.id, held, { caption, slides: images.map((data, i) => ({ data, alt: show.slides[i].text })) });
+        db.run("INSERT INTO slideshow_posts (slideshow_id, user_id, provider, external_id, url, created_at) VALUES (?, ?, 'instagram', ?, ?, ?)", row.id, ctx.user.id, sent.id, sent.url, now());
+        return { url: sent.url };
+      } catch (error) {
+        billing.refund(ctx.user.id, "post");
+        throw new HttpError(502, (error as Error).message);
+      }
+    } finally {
+      sending.delete(row.id);
+    }
+  });
+  router.add("DELETE", "/api/slideshows/:id", async (ctx) => {
+    const { row } = loadShow(ctx);
+    if (active.has(row.id) || sending.has(row.id)) throw new HttpError(409, "Wait for the slides to finish");
+    db.run("DELETE FROM slideshows WHERE id = ?", row.id);
+    await rm(showDir(row.id), { recursive: true, force: true });
     return { deleted: true };
   });
 
@@ -838,7 +1043,7 @@ export function createApp(config: Config, deps: AppDeps) {
       user: ctx.user,
       plan: plan.id,
       inbox: plan.inbox,
-      usage: Object.fromEntries((["analysis", "video", "post", "ai"] as const).map((kind) => [kind, {
+      usage: Object.fromEntries((["analysis", "video", "slideshow", "post", "ai"] as const).map((kind) => [kind, {
         used: billing.used(ctx.user.id, kind),
         // A launch kit comes with a video, on top of the plan.
         limit: plan.limits[kind] + (kind === "video" && db.get("SELECT 1 FROM purchases WHERE user_id = ?", ctx.user.id) ? 1 : 0),
@@ -854,6 +1059,9 @@ export function createApp(config: Config, deps: AppDeps) {
       runs: userRuns(ctx.user.id).map((run) => present(ctx.user.id, run)),
       posts: db.all("SELECT * FROM posts WHERE user_id = ?", ctx.user.id),
       videoPosts: videoPosts(ctx.user.id),
+      postIdeas: postIdeas(ctx.user.id),
+      slideshows: db.all<SlideshowRow>("SELECT * FROM slideshows WHERE user_id = ?", ctx.user.id).map((row) => ({ id: row.id, createdAt: row.created_at, ...(JSON.parse(row.data) as Slideshow) })),
+      slideshowPosts: showPosts(ctx.user.id),
       comments: db.all("SELECT * FROM comments WHERE user_id = ?", ctx.user.id),
       ideas: ideas(ctx.user.id),
       links: links(ctx.user.id),
@@ -869,11 +1077,13 @@ export function createApp(config: Config, deps: AppDeps) {
     }
     const runs = db.all<{ id: string }>("SELECT id FROM runs WHERE user_id = ?", ctx.user.id);
     const videos = db.all<{ id: string }>("SELECT id FROM videos WHERE user_id = ?", ctx.user.id);
+    const shows = db.all<{ id: string }>("SELECT id FROM slideshows WHERE user_id = ?", ctx.user.id);
     // Sign-ins held outside this database go first, while we still know their ids.
     for (const provider of PROVIDERS) await forget(connection(ctx.user.id, provider)?.composio);
     db.run("DELETE FROM users WHERE id = ?", ctx.user.id); // every other row cascades
     for (const run of runs) await rm(runDir(run.id), { recursive: true, force: true });
     for (const video of videos) await rm(videoDir(video.id), { recursive: true, force: true });
+    for (const show of shows) await rm(showDir(show.id), { recursive: true, force: true });
     ctx.res.setHeader("set-cookie", "sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
     return { deleted: true };
   });

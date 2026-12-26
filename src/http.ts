@@ -40,14 +40,15 @@ interface Route {
   open: boolean;
   /** Webhooks are authenticated by signature, so the browser checks do not apply */
   external: boolean;
+  maxBytes: number;
 }
 
 export class Router {
   routes: Route[] = [];
-  add(method: string, pattern: string, handler: Handler, options: { open?: boolean; external?: boolean } = {}): void {
+  add(method: string, pattern: string, handler: Handler, options: { open?: boolean; external?: boolean; maxBytes?: number } = {}): void {
     const keys: string[] = [];
     const source = pattern.replace(/:(\w+)/g, (_, key: string) => (keys.push(key), "([\\w.-]+)"));
-    this.routes.push({ method, pattern: new RegExp(`^${source}$`), keys, handler, open: Boolean(options.open), external: Boolean(options.external) });
+    this.routes.push({ method, pattern: new RegExp(`^${source}$`), keys, handler, open: Boolean(options.open), external: Boolean(options.external), maxBytes: options.maxBytes ?? 200_000 });
   }
 }
 
@@ -116,7 +117,7 @@ export function createServer({ router, publicDir, publicUrl, currentUser, paddle
         let size = 0;
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 200_000) throw new HttpError(413, "Too large");
+          if (size > route.maxBytes) throw new HttpError(413, "Too large");
           chunks.push(chunk);
         }
         return (cached = Buffer.concat(chunks).toString("utf8"));

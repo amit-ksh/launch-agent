@@ -1,6 +1,6 @@
 # Launch agent
 
-For indie developers: paste a public GitHub repo and a live app link, get a page review, launch drafts where each claim points to your own code, a demo video, a posting queue, a reply inbox, an ideas board and a weekly plan.
+For indie developers: paste a public GitHub repo and a live app link, get a page review, launch drafts where each claim points to your own code, a demo video, swipeable slides for TikTok and Instagram, a posting queue, a reply inbox, an ideas board and a weekly plan.
 
 Built for Fly.io Hack-mas 2026. "Launch agent" is a working name.
 
@@ -28,8 +28,17 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 | "Open" fills the site's compose box | Publish to X and LinkedIn |
 | Paste comments | Fetch X, Reddit, YouTube and Instagram comments (LinkedIn offers no way to read them) |
 | Download the video | Publish it to YouTube or Instagram |
+| Download slides with their caption | Publish them to Instagram as a carousel |
 | Copy a reply | Send it on X, Reddit, YouTube or Instagram |
 | Silent video with captions | Voiceover |
+
+## Slides
+
+"Get ideas" writes five posts in formats people already swipe through (POV, put a finger down, question, hot take, relatable, step by step). You edit the words and pick the pictures, then it draws the slides at 1080 by 1920 for TikTok and 1080 by 1350 for Instagram.
+
+- Slides use your screenshots, pictures you add, and only the claims you left ticked. There are no AI-made people or photos.
+- A slide about the product without a source is flagged, and so is any figure the sources do not show.
+- TikTok slides are downloaded, not sent: TikTok takes photo posts only from a web domain it has verified, and keeps posts from apps it has not audited private.
 
 ## On a Sprite
 
@@ -49,7 +58,9 @@ Tested: the automated tests; a real analysis, kit, comment sorting, ideas and we
 
 Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
 
-Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn, Reddit, YouTube or Instagram, and reading YouTube or Instagram comments through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
+Post ideas were written by GLM-5.4 on Nebius from a saved analysis, and the slides drawn, downloaded and unzipped on Windows. Neither has been run on a Sprite yet.
+
+Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn, Reddit, YouTube or Instagram (slides included), and reading YouTube or Instagram comments through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
 
 ## Safety
 

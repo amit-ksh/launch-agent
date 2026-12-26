@@ -68,6 +68,21 @@ export interface Kit {
   demo: (Draft & { seconds: number; screen: string })[];
 }
 
+export interface Slide {
+  text: string;
+  claimIds: string[];
+  /** A screenshot or added picture of this run, or "" for text alone */
+  picture: string;
+}
+
+export interface Idea {
+  format: string;
+  why: string;
+  slides: Slide[];
+  /** Hashtags included */
+  caption: string;
+}
+
 export interface Run {
   id: string;
   createdAt: string;
@@ -82,6 +97,10 @@ export interface Run {
   warnings: string[];
   kit?: Kit;
   kitWarnings?: string[];
+  /** Claims the developer unticked. Nothing is written from them again. */
+  excluded?: string[];
+  /** Pictures of the product the developer added, next to the screenshots */
+  pictures?: { name: string; label: string }[];
 }
 
 export type Model = <T>(request: { system: string; prompt: string; schema: object }) => Promise<T>;

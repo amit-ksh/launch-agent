@@ -61,6 +61,12 @@ if [ -f .env ]; then
   fi
 fi
 
+# Optional: wake the Sprite on a schedule so posts due then go out, e.g. WAKE_CRON='0 9 * * *' WAKE_TZ=Asia/Kolkata.
+# Each wake-up uses a little of the monthly allowance, so it is off unless you ask.
+if [ -n "${WAKE_CRON:-}" ]; then
+  "$FLY" sprites automations create -o "$ORG" "$SPRITE" send-posts --cron "$WAKE_CRON" --timezone "${WAKE_TZ:-UTC}" --wake --timeout 2m
+fi
+
 echo "Starting..."
 on_sprite "cd $APP && (sprite-env services list | grep -qw web && sprite-env services restart web) || sprite-env services create web --cmd node --args --env-file=$APP/.env,--experimental-strip-types,$APP/src/server.ts --http-port 8080"
 

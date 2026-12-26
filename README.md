@@ -40,8 +40,8 @@ The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It
 3. Set `HOST=0.0.0.0`, `PUBLIC_URL`, `APP_SECRET`, `INVITE_CODE` and the gateway URLs, such as `http://sprite.internal/v1/gateway/anthropic/<id>`.
    For Composio, also set the project's verifier URL to `PUBLIC_URL/connect/composio/verify`. It covers the whole Composio project, so use a project of its own.
 4. Run it as a service: `sprite-env services create web --cmd node --args --env-file=.env,--experimental-strip-types,src/server.ts --http-port 8080`
-5. Make the URL public: `fly sprites config update --url-auth public`
-6. A sleeping Sprite sends nothing. A post over an hour late is held for its author, not sent. To send on time, add a wake-up with `fly sprites automations create <name> <job> --cron '<time>' --wake`; each wake-up uses a little of your allowance.
+5. Go public when ready: `CONFIRM=yes bash scripts/go-public.sh` (opens the address and points Paddle's payment notices at it).
+6. A sleeping Sprite sends nothing. A post over an hour late is held for its author, not sent. To send on time, deploy with `WAKE_CRON='0 9 * * *' WAKE_TZ=<your zone>`; posts due in the hour before each wake-up are sent, and each wake-up uses a little of your allowance.
 
 ## What has and has not been tested
 

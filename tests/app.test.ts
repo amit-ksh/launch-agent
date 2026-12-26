@@ -1,0 +1,405 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createApp, type AppDeps } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import { extractPage } from "../src/sources/page.ts";
+import { parsePasted } from "../src/studio.ts";
+import { composeUrl, postLength } from "../src/social.ts";
+import { checkKit, verifyClaims } from "../src/verify.ts";
+import { buildScenes, captions } from "../src/video.ts";
+import type { Model, Run } from "../src/types.ts";
+
+const readme = { id: "README.md", url: "https://github.com/a/b/blob/sha/README.md", text: "# Timer\n\nTracks focus time\nin your browser." };
+
+const model = (async ({ schema, prompt }: { schema: any; prompt: string }) => {
+  const props = schema.properties;
+  if (props.claims) {
+    return {
+      name: "Timer", oneLiner: "A focus timer", audience: "students", issues: [],
+      claims: [
+        { id: "c1", text: "Tracks focus", source: "README.md", quote: "Tracks focus time" },
+        { id: "c2", text: "Invented", source: "README.md", quote: "syncs to the cloud" },
+      ],
+    };
+  }
+  if (props.items) {
+    const ids = [...prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
+    return { items: [...ids.map((id) => ({ id, category: "request", reply: "Thanks, noted." })), { id: "someone-else", category: "bug", reply: "x" }] };
+  }
+  if (props.ideas) {
+    const ids = [...prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
+    return { ideas: [{ existingId: "not-real", title: "Export to PDF", detail: "Asked for", kind: "feature", commentIds: ids }] };
+  }
+  if (props.actions) return { summary: "A quiet week.", actions: [1, 2, 3, 4].map((n) => ({ title: `Do ${n}`, why: "data", channel: "X", draft: "d" })) };
+  const d = { text: "Track focus time", claimIds: ["c1"] };
+  return {
+    readme: d, headline: d, subhead: d,
+    posts: [{ channel: "X", title: "", ...d }, { channel: "Reddit", title: "Timer", ...d }],
+    demo: [{ seconds: 10, screen: "Home", ...d }],
+  };
+}) as Model;
+
+const sent: { url: string; body: string }[] = [];
+let composioReply: ((url: string, body: any) => Response) | undefined;
+const fetchImpl = (async (input: any, init?: any) => {
+  const url = String(input);
+  sent.push({ url, body: String(init?.body ?? "") });
+  if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, init?.body ? JSON.parse(String(init.body)) : undefined);
+  if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "tok", refresh_token: "ref", expires_in: 7200 });
+  if (url.endsWith("/users/me")) return Response.json({ data: { id: "42", username: "dev" } });
+  if (url.endsWith("/2/tweets")) return Response.json({ data: { id: "900" } }, { status: 201 });
+  if (url.includes("/search/recent")) return Response.json({ data: [{ id: "901", text: "Can it export?", author_id: "7" }, { id: "902", text: "mine", author_id: "42" }], includes: { users: [{ id: "7", username: "fan" }] } });
+  return new Response("{}", { status: 404 });
+}) as typeof fetch;
+
+const deps: AppDeps = {
+  fetchRepo: async () => ({ fullName: "a/b", description: "", url: "", files: [readme] }),
+  fetchCommits: async () => ["Add export"],
+  fetchPage: async (url) => extractPage("<title>Timer</title><h1>Focus timer</h1>", url),
+  model,
+  fastModel: model,
+  fetchImpl,
+  render: async ({ outDir }) => {
+    await writeFile(path.join(outDir, "video.mp4"), "mp4");
+    await writeFile(path.join(outDir, "captions.srt"), "srt");
+    return { seconds: 12 };
+  },
+};
+
+type Client = (method: string, url: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; body: any; headers: Headers }>;
+
+async function withApp(env: Record<string, string>, run: (app: ReturnType<typeof createApp>, user: (email?: string) => Promise<Client>, base: string) => Promise<void>) {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "launch-"));
+  const config = loadConfig({ DATA_DIR: dataDir, APP_SECRET: "test-secret", ...env });
+  const app = createApp(config, deps);
+  await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  const client = (jar: { cookie: string }): Client => async (method, url, body, headers = {}) => {
+    const res = await fetch(base + url, {
+      method, redirect: "manual",
+      headers: { "content-type": "application/json", cookie: jar.cookie, ...headers },
+      body: method === "GET" ? undefined : typeof body === "string" ? body : JSON.stringify(body ?? {}),
+    });
+    const set = res.headers.get("set-cookie");
+    if (set) jar.cookie = set.split(";")[0];
+    const text = await res.text();
+    let parsed: any = text;
+    try { parsed = JSON.parse(text); } catch {}
+    return { status: res.status, body: parsed, headers: res.headers };
+  };
+  const user = async (email?: string) => {
+    const c = client({ cookie: "" });
+    if (email) assert.equal((await c("POST", "/api/auth/signup", { email, password: "long-password-1" })).status, 200);
+    return c;
+  };
+  try {
+    await run(app, user, base);
+  } finally {
+    app.server.closeAllConnections();
+    app.server.close();
+    app.db.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+}
+
+async function until<T>(client: Client, url: string, done: (body: any) => boolean): Promise<T> {
+  for (let i = 0; i < 100; i++) {
+    const res = await client("GET", url);
+    if (done(res.body)) return res.body as T;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error("timed out");
+}
+
+async function analysed(client: Client): Promise<Run> {
+  const created = await client("POST", "/api/runs", { repo: "a/b", appUrl: "https://example.com" });
+  assert.equal(created.status, 202);
+  return until<Run>(client, `/api/runs/${created.body.id}`, (r) => r.status === "ready");
+}
+
+test("claims need a real quote, and drafts with unsupported numbers are flagged", () => {
+  const claims = verifyClaims([
+    { id: "c1", text: "Tracks focus", source: "README.md", quote: "Tracks focus time in your browser" },
+    { id: "c2", text: "Has a mobile app", source: "README.md", quote: "Download the mobile app" },
+  ], [readme]);
+  assert.deepEqual(claims.map((c) => c.id), ["c1"]);
+  assert.equal(claims[0].link, `${readme.url}?plain=1#L3`);
+  const ok = { text: "Track your focus time", claimIds: ["c1"] };
+  const warnings = checkKit({ readme: ok, headline: ok, subhead: ok, demo: [], posts: [{ channel: "X", title: "", text: "Used by 5,000 people", claimIds: ["c9"] }] }, claims);
+  assert.match(warnings.join(" "), /5,000/);
+});
+
+test("small helpers", () => {
+  assert.equal(postLength("X", "see https://example.com/a/very/long/path/indeed"), 4 + 23);
+  assert.match(composeUrl("Reddit", "A & B", "body"), /title=A%20%26%20B/);
+  assert.deepEqual(parsePasted("@sam: love it\n\nhttps://x.dev broke"), [{ author: "@sam", body: "love it" }, { author: "", body: "https://x.dev broke" }]);
+  const run = { appUrl: "https://example.com/", screenshots: [], profile: { name: "Timer", oneLiner: "A focus timer", claims: [{ text: "Tracks focus" }] } } as unknown as Run;
+  const scenes = buildScenes(run);
+  assert.deepEqual(scenes.map((s) => s.kind), ["title", "claim", "end"]);
+  assert.match(captions(scenes), /00:00:03,500 --> 00:00:06,700/);
+});
+
+test("accounts: sign up, sign in, sign out, and browser protections", async () => {
+  await withApp({ INVITE_CODE: "letmein" }, async (_app, user) => {
+    const c = await user();
+    assert.equal((await c("GET", "/api/me")).status, 401);
+    assert.equal((await c("POST", "/api/auth/signup", { email: "a@b.co", password: "long-password-1" })).status, 403);
+    assert.equal((await c("POST", "/api/auth/signup", { email: "a@b.co", password: "short", invite: "letmein" })).status, 400);
+    const signed = await c("POST", "/api/auth/signup", { email: "A@b.co", password: "long-password-1", invite: "letmein" });
+    assert.match(signed.headers.get("set-cookie")!, /HttpOnly; SameSite=Lax/);
+    assert.equal((await c("GET", "/api/me")).body.user.email, "a@b.co");
+    assert.equal((await c("POST", "/api/auth/logout", {}, { origin: "https://evil.example" })).status, 403);
+    assert.equal((await c("POST", "/api/auth/logout", "a=1", { "content-type": "text/plain" })).status, 415);
+    await c("POST", "/api/auth/logout");
+    assert.equal((await c("GET", "/api/me")).status, 401);
+    assert.equal((await c("POST", "/api/auth/login", { email: "a@b.co", password: "wrong-password" })).status, 401);
+    assert.equal((await c("POST", "/api/auth/login", { email: "a@b.co", password: "long-password-1" })).status, 200);
+    let last = 0;
+    for (let i = 0; i < 40; i++) last = (await c("POST", "/api/auth/login", { email: "a@b.co", password: "wrong-password" }, { "fly-client-ip": `9.9.9.${i}` })).status;
+    assert.equal(last, 429, "guessing is limited even when the address changes");
+  });
+});
+
+test("runs, kit and video belong to one user only", async () => {
+  await withApp({}, async (_app, user, base) => {
+    const alice = await user("alice@example.com");
+    const bob = await user("bob@example.com");
+    const run = await analysed(alice);
+    assert.equal(run.profile!.claims.length, 1);
+    assert.equal(run.profile!.droppedClaims, 1);
+    assert.equal((await alice("POST", `/api/runs/${run.id}/kit`, { exclude: ["c1"] })).status, 400);
+    assert.equal((await alice("POST", `/api/runs/${run.id}/kit`)).status, 202);
+    await until(alice, `/api/runs/${run.id}`, (r) => r.status === "done");
+    const edited = await alice("PUT", `/api/runs/${run.id}/kit`, { edits: { headline: "Join 9000 users", bogus: "x" } });
+    assert.match(edited.body.warnings.join(" "), /9000/);
+
+    const video = await alice("POST", "/api/videos", { runId: run.id });
+    assert.equal(video.status, 202);
+    await until(alice, "/api/videos", (list) => list[0].status === "ready");
+    assert.equal((await alice("GET", `/api/videos/${video.body.id}/video.mp4`)).body, "mp4");
+
+    for (const [method, url] of [["GET", `/api/runs/${run.id}`], ["DELETE", `/api/runs/${run.id}`], ["POST", `/api/runs/${run.id}/kit`], ["GET", `/api/videos/${video.body.id}/video.mp4`], ["DELETE", `/api/videos/${video.body.id}`]]) {
+      assert.equal((await bob(method, url)).status, 404, `${method} ${url}`);
+    }
+    assert.equal((await bob("POST", "/api/videos", { runId: run.id })).status, 404);
+    assert.equal((await bob("GET", "/api/runs")).body.length, 0);
+    for (const url of ["/..%2f..%2fpackage.json", "/../src/app.ts", "/.env", "/api/runs/x/image/..%2fapp.db"]) {
+      assert.ok([401, 404].includes((await fetch(base + url)).status), url);
+    }
+    assert.equal((await alice("POST", "/api/runs", { repo: "a/b", appUrl: "http://sprite.internal/x" })).status, 400);
+    assert.equal((await alice("DELETE", `/api/runs/${run.id}`)).status, 200);
+    assert.equal((await alice("GET", "/api/videos")).body.length, 0);
+  });
+});
+
+test("posting, replies, ideas, plan and tracked links", async () => {
+  await withApp({ X_CLIENT_ID: "cid" }, async (app, user, base) => {
+    const c = await user("dev@example.com");
+    const run = await analysed(c);
+
+    // Approval first; editing withdraws it.
+    const post = (await c("POST", "/api/posts", { channel: "X", body: "Timer is out" })).body.id;
+    assert.equal((await c("POST", `/api/posts/${post}/publish`)).status, 409);
+    await c("POST", `/api/posts/${post}/approve`);
+    await c("PATCH", `/api/posts/${post}`, { body: "Timer is out today" });
+    assert.equal((await c("GET", "/api/posts")).body[0].status, "draft");
+    assert.equal((await c("POST", "/api/posts", { channel: "X", body: "x".repeat(281) })).status, 400);
+
+    // Connect X through the real callback path.
+    const start = await c("GET", "/connect/x");
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const other = await user("other@example.com");
+    assert.match((await other("GET", `/connect/x/callback?code=1&state=${state}`)).headers.get("location")!, /failed/);
+    const again = await c("GET", "/connect/x");
+    const good = new URL(again.headers.get("location")!).searchParams.get("state")!;
+    assert.match((await c("GET", `/connect/x/callback?code=1&state=${good}`)).headers.get("location")!, /done/);
+    assert.equal((await c("GET", "/api/connections")).body[0].label, "@dev");
+    const stored = app.db.get<{ data: string }>("SELECT data FROM connections")!.data;
+    assert.ok(!stored.includes("accessToken"), "tokens are not stored in the clear");
+    assert.equal(app.db.open<{ accessToken: string }>(stored).accessToken, "tok");
+
+    // The scheduler sends only what is due and approved.
+    await c("POST", `/api/posts/${post}/approve`, { scheduledAt: Date.now() + 3600_000 });
+    await app.publishDue();
+    assert.equal((await c("GET", "/api/posts")).body[0].status, "scheduled");
+    app.db.run("UPDATE posts SET scheduled_at = ? WHERE id = ?", Date.now() - 1000, post);
+    await Promise.all([app.publishDue(), app.publishDue()]);
+    assert.equal((await c("GET", "/api/posts")).body[0].status, "published");
+    assert.equal(sent.filter((s) => s.url.endsWith("/2/tweets")).length, 1);
+
+    assert.equal((await c("POST", "/api/comments/sync")).body.added, 1);
+    assert.equal((await c("POST", "/api/comments", { source: "Reddit", text: "amy: PDF export please\n\nbo: PDF!" })).body.added, 2);
+    assert.equal((await c("POST", "/api/comments/classify")).body.sorted, 3);
+    assert.equal((await c("POST", "/api/ideas/group")).body.grouped, 1);
+    const [idea] = (await c("GET", "/api/ideas")).body;
+    assert.equal(idea.mentions, 3);
+    assert.match(idea.issueUrl, /github\.com\/a\/b\/issues\/new/);
+    assert.equal((await other("PATCH", `/api/ideas/${idea.id}`, { status: "done" })).status, 200);
+    assert.equal((await c("GET", "/api/ideas")).body[0].status, "open");
+
+    const comments = (await c("GET", "/api/comments")).body;
+    const fromX = comments.find((x: any) => x.source === "X");
+    const pasted = comments.find((x: any) => x.source === "Reddit");
+    assert.equal((await c("POST", `/api/comments/${pasted.id}/send`)).status, 409);
+    assert.equal((await c("POST", `/api/comments/${fromX.id}/send`)).status, 200);
+    assert.equal((await c("POST", `/api/comments/${fromX.id}/send`)).status, 409);
+
+    assert.equal((await c("POST", "/api/plan")).body.actions.length, 3);
+
+    assert.equal((await c("POST", "/api/links", { url: "https://evil.example/x" })).status, 400);
+    const link = (await c("POST", "/api/links", { url: run.appUrl, label: "X" })).body;
+    const hit = await fetch(`${base}/l/${link.code}`, { redirect: "manual" });
+    assert.equal(hit.headers.get("location"), `https://example.com/?ref=${link.code}`);
+    await fetch(`${base}/s.gif?ref=${link.code}`);
+    const [row] = (await c("GET", "/api/links")).body;
+    assert.deepEqual([row.clicks, row.week, row.signups], [1, 1, 1]);
+
+    assert.equal((await c("GET", "/api/account/export")).body.posts.length, 1);
+    assert.equal((await c("DELETE", "/api/account")).status, 200);
+    assert.equal(app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM posts")!.n, 0);
+    assert.equal(app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM clicks")!.n, 0);
+  });
+});
+
+test("billing: plan limits, signed webhooks, and upgrades", async () => {
+  const env = {
+    PADDLE_API_KEY: "k", PADDLE_CLIENT_TOKEN: "test_x", PADDLE_WEBHOOK_SECRET: "whsec",
+    PADDLE_PRICE_KIT: "pri_kit", PADDLE_PRICE_PRO: "pri_pro", PADDLE_PRICE_STUDIO: "pri_studio",
+  };
+  await withApp(env, async (_app, user, base) => {
+    const c = await user("pay@example.com");
+    const csp = (await c("GET", "/app")).headers.get("content-security-policy")!;
+    assert.match(csp, /style-src [^;]*https:\/\/sandbox-cdn\.paddle\.com/, "Paddle test mode needs its stylesheet");
+    const userId = (await c("GET", "/api/me")).body.user.id;
+    assert.equal((await c("GET", "/api/me")).body.plan, "free");
+    const run = await analysed(c);
+    await c("POST", `/api/runs/${run.id}/kit`);
+    const free = await until<any>(c, `/api/runs/${run.id}`, (r) => r.status === "done");
+    assert.equal(free.locked, true);
+    assert.deepEqual(free.kit.posts.map((p: any) => p.channel), ["X"]);
+    assert.equal(free.kit.readme.text, "");
+    assert.equal((await c("PUT", `/api/runs/${run.id}/kit`, { edits: {} })).status, 402);
+    assert.equal((await c("GET", "/api/account/export")).body.runs[0].kit.readme.text, "", "export does not unlock the kit");
+    assert.equal((await c("POST", "/api/videos", { runId: run.id })).status, 402);
+    assert.equal((await c("POST", "/api/comments", { text: "hi" })).status, 402);
+
+    const hook = async (event: object, secret = "whsec") => {
+      const raw = JSON.stringify(event);
+      const ts = Math.floor(Date.now() / 1000);
+      const h1 = createHmac("sha256", secret).update(`${ts}:${raw}`).digest("hex");
+      return (await fetch(`${base}/webhooks/paddle`, { method: "POST", headers: { "paddle-signature": `ts=${ts};h1=${h1}` }, body: raw })).status;
+    };
+    const sub = (id: string, status: string, at: string) => ({
+      event_id: id, event_type: "subscription.updated", occurred_at: at,
+      data: { id: "sub_1", status, customer_id: "ctm_1", custom_data: { userId }, items: [{ price: { id: "pri_pro" } }] },
+    });
+    assert.equal(await hook(sub("e1", "active", "2026-12-26T10:00:00Z"), "wrong"), 401);
+    assert.equal(await hook(sub("e1", "active", "2026-12-26T10:00:00Z")), 200);
+    assert.equal((await c("GET", "/api/me")).body.plan, "pro");
+    assert.equal((await c("GET", `/api/runs/${run.id}`)).body.locked, false);
+    assert.equal((await c("DELETE", "/api/account")).status, 409);
+    await hook(sub("e3", "canceled", "2026-12-26T12:00:00Z"));
+    await hook(sub("e2", "active", "2026-12-26T11:00:00Z")); // late, older event
+    assert.equal((await c("GET", "/api/me")).body.plan, "free");
+
+    await hook({ event_id: "e4", event_type: "transaction.completed", data: { id: "txn_1", custom_data: { userId, repo: "a/b" }, items: [{ price: { id: "pri_kit" } }] } });
+    assert.equal((await c("GET", `/api/runs/${run.id}`)).body.locked, false);
+    assert.equal((await c("POST", "/api/videos", { runId: run.id })).status, 202);
+    await until(c, "/api/videos", (list) => list[0].status === "ready");
+  });
+});
+
+test("Composio connects LinkedIn, publishes with escaped text, and never links another person's account", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    const state = { owner: "" };
+    const calls: { url: string; body: any }[] = [];
+    composioReply = (url, body) => {
+      calls.push({ url, body });
+      if (url.includes("/auth_configs?")) return Response.json({ items: [] });
+      if (url.endsWith("/auth_configs")) return Response.json({ auth_config: { id: "ac_1" } }, { status: 201 });
+      if (url.endsWith("/connected_accounts/link")) {
+        state.owner = body.user_id;
+        return Response.json({ redirect_url: "https://connect.composio.dev/link/ln_1", connected_account_id: "ca_1" }, { status: 201 });
+      }
+      if (url.endsWith("/connected_accounts/ca_1")) return Response.json({ id: "ca_1", toolkit: { slug: "linkedin" }, user_id: state.owner, status: "ACTIVE" });
+      if (url.endsWith("/LINKEDIN_GET_MY_INFO")) return Response.json({ successful: true, data: { sub: "abc", name: "Dev One" } });
+      if (url.endsWith("/LINKEDIN_CREATE_LINKED_IN_POST")) return Response.json({ successful: true, data: { x_restli_id: "urn:li:share:9" } });
+      return new Response("{}", { status: 404 });
+    };
+    try {
+      const start = await a("GET", "/connect/linkedin");
+      assert.equal(start.status, 302);
+      assert.equal(start.headers.get("location"), "https://connect.composio.dev/link/ln_1");
+
+      // Someone else coming back with that account id gets nothing.
+      const stolen = await b("GET", "/connect/composio/callback?status=success&connected_account_id=ca_1");
+      assert.match(stolen.headers.get("location")!, /connect=failed/);
+      const done = await a("GET", "/connect/composio/callback?status=success&connected_account_id=ca_1");
+      assert.match(done.headers.get("location")!, /connect=done/);
+      const linkedin = (await a("GET", "/api/connections")).body.find((c: any) => c.provider === "linkedin");
+      assert.equal(linkedin.label, "Dev One");
+
+      const { id } = (await a("POST", "/api/posts", { channel: "LinkedIn", body: "Faster (now) #launch" })).body;
+      await a("POST", `/api/posts/${id}/approve`, {});
+      assert.equal((await a("POST", `/api/posts/${id}/publish`)).status, 200);
+      const sent = calls.find((c) => c.url.endsWith("/LINKEDIN_CREATE_LINKED_IN_POST"))!.body;
+      assert.equal(sent.arguments.commentary, "Faster \\(now\\) #launch");
+      assert.equal(sent.arguments.author, "urn:li:person:abc");
+      assert.equal(sent.connected_account_id, "ca_1");
+    } finally {
+      composioReply = undefined;
+    }
+  }));
+
+test("on a public address a Composio account counts only through the verifier", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "https://app.example" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const plain = await a("GET", "/connect/composio/callback?connected_account_id=ca_1", undefined, { origin: "https://app.example" });
+    assert.match(plain.headers.get("location")!, /connect=failed/);
+  }));
+
+test("Reddit publishes only when asked, to your own profile unless a subreddit is given", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const state = { owner: "" };
+    const sentArgs: any[] = [];
+    composioReply = (url, body) => {
+      if (url.includes("/auth_configs?")) return Response.json({ items: [{ id: "ac_r", status: "ENABLED", toolkit: { slug: "reddit" } }] });
+      if (url.endsWith("/connected_accounts/link")) {
+        state.owner = body.user_id;
+        return Response.json({ redirect_url: "https://connect.composio.dev/link/ln_2", connected_account_id: "ca_r" }, { status: 201 });
+      }
+      if (url.endsWith("/connected_accounts/ca_r")) return Response.json({ id: "ca_r", toolkit: { slug: "reddit" }, user_id: state.owner, status: "ACTIVE" });
+      if (url.endsWith("/execute/proxy")) return Response.json({ status: 200, data: { name: "maker" } });
+      if (url.endsWith("/REDDIT_CREATE_REDDIT_POST")) {
+        sentArgs.push(body.arguments);
+        return Response.json({ successful: true, data: { json: { errors: [], data: { id: "abc123", url: "https://www.reddit.com/r/u_maker/comments/abc123/hello/" } } } });
+      }
+      return new Response("{}", { status: 404 });
+    };
+    try {
+      await a("GET", "/connect/reddit");
+      await a("GET", "/connect/composio/callback?connected_account_id=ca_r");
+      assert.equal((await a("GET", "/api/connections")).body.find((c: any) => c.provider === "reddit").label, "u/maker");
+
+      const { id } = (await a("POST", "/api/posts", { channel: "Reddit", title: "Hello", body: "First post" })).body;
+      const [post] = (await a("GET", "/api/posts")).body;
+      assert.equal(post.ask, true);
+      assert.equal(post.auto, false);
+      assert.equal((await a("POST", `/api/posts/${id}/publish`, {})).status, 409); // not approved yet
+      await a("POST", `/api/posts/${id}/approve`, { scheduledAt: Date.now() });
+      await app.publishDue();
+      assert.equal(sentArgs.length, 0); // never on a timer
+      assert.equal((await a("POST", `/api/posts/${id}/publish`, {})).status, 200);
+      assert.deepEqual(sentArgs[0], { subreddit: "u_maker", title: "Hello", kind: "self", text: "First post" });
+      assert.match((await a("GET", "/api/posts")).body[0].url, /comments\/abc123/);
+    } finally {
+      composioReply = undefined;
+    }
+  }));

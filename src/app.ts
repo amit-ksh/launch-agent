@@ -337,8 +337,14 @@ export function createApp(config: Config, deps: AppDeps) {
     const found = await social.composio!.account(accountId);
     const provider = PROVIDERS.find((p) => p === found.app && social.via(p) === "composio");
     if (!provider || !found.active || found.userId !== composioUser(userId)) throw new Error("That connection does not match this account");
+    const replaced = connection(userId, provider)?.composio;
     storeConnection(userId, provider, await social.composioToken(userId, provider, accountId));
+    if (replaced !== accountId) await forget(replaced);
   }
+  /** Removes the sign-in Composio holds. The connection is dropped here even if that fails. */
+  const forget = async (accountId: string | undefined) => {
+    if (accountId && social.composio) await social.composio.remove(accountId).catch((error) => console.error((error as Error).message));
+  };
   // Composio's "verifier URL": it sends the browser here, and nothing is connected until the signed-in user confirms it.
   router.add("GET", "/connect/composio/verify", async (ctx) => {
     const session = ctx.url.searchParams.get("session_uri") ?? "";
@@ -403,9 +409,7 @@ export function createApp(config: Config, deps: AppDeps) {
     }
   });
   router.add("DELETE", "/api/connections/:provider", async (ctx) => {
-    const held = connection(ctx.user.id, ctx.params.provider as Provider)?.composio;
-    // Disconnecting also removes the sign-in Composio holds.
-    if (held && social.composio) await social.composio.remove(held).catch((error) => console.error((error as Error).message));
+    await forget(connection(ctx.user.id, ctx.params.provider as Provider)?.composio);
     db.run("DELETE FROM connections WHERE user_id = ? AND provider = ?", ctx.user.id, ctx.params.provider);
     return { deleted: true };
   });
@@ -839,6 +843,8 @@ export function createApp(config: Config, deps: AppDeps) {
     }
     const runs = db.all<{ id: string }>("SELECT id FROM runs WHERE user_id = ?", ctx.user.id);
     const videos = db.all<{ id: string }>("SELECT id FROM videos WHERE user_id = ?", ctx.user.id);
+    // Sign-ins held outside this database go first, while we still know their ids.
+    for (const provider of PROVIDERS) await forget(connection(ctx.user.id, provider)?.composio);
     db.run("DELETE FROM users WHERE id = ?", ctx.user.id); // every other row cascades
     for (const run of runs) await rm(runDir(run.id), { recursive: true, force: true });
     for (const video of videos) await rm(videoDir(video.id), { recursive: true, force: true });

@@ -105,7 +105,8 @@ export function createServer({ router, publicDir, publicUrl, currentUser, paddle
         // JSON forces a preflight on cross-site requests; the Origin check is a second lock.
         if (req.method !== "DELETE" && !req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON");
         const origin = req.headers.origin;
-        if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "Cross-site request refused");
+        // Behind a proxy the Host header can be an internal name, so our own public address also counts.
+        if (origin && origin !== new URL(publicUrl).origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "Cross-site request refused");
       }
 
       let cached: string | undefined;

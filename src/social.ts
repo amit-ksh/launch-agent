@@ -11,6 +11,13 @@ export type Provider = "x" | "linkedin" | "reddit" | "youtube" | "instagram";
 export const PROVIDERS: Provider[] = ["x", "linkedin", "reddit", "youtube", "instagram"];
 export type VideoProvider = "youtube" | "instagram";
 export const PRIVACY = ["private", "unlisted", "public"] as const;
+/** Where a comment's reply can be sent, and how long each allows it to be */
+export const REPLIES: Record<string, { provider: Provider; limit: number } | undefined> = {
+  X: { provider: "x", limit: 280 },
+  Reddit: { provider: "reddit", limit: 10_000 },
+  YouTube: { provider: "youtube", limit: 10_000 },
+  Instagram: { provider: "instagram", limit: 300 },
+};
 
 export const LIMITS: Record<Channel, number> = { X: 280, LinkedIn: 3000, Reddit: 10_000, "Indie Hackers": 10_000 };
 
@@ -306,7 +313,28 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     return { posts: (media.data ?? []).slice(0, 5).length, comments: found };
   }
 
-  return { via, authorize, exchange, fresh, publish, publishVideo, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
+  /** Answers one comment. Only ever called after the person confirms the text. */
+  async function sendReply(userId: string, provider: Provider, token: Token, commentId: string, text: string): Promise<void> {
+    if (provider === "x") {
+      await publish("x", token, text, commentId);
+      return;
+    }
+    const call = (tool: string, args: Record<string, unknown>) => composioFor(token).execute(userId, token.composio!, tool, args);
+    if (provider === "youtube") {
+      await call("YOUTUBE_CREATE_COMMENT_REPLY", { parentId: commentId, textOriginal: text });
+    } else if (provider === "instagram") {
+      await call("INSTAGRAM_POST_IG_COMMENT_REPLIES", { ig_comment_id: commentId, message: text });
+    } else if (provider === "reddit") {
+      // "t1_" is Reddit's prefix for a comment
+      const data = await call("REDDIT_POST_REDDIT_COMMENT", { thing_id: `t1_${commentId.replace(/^t1_/, "")}`, text });
+      const refused = data.json?.errors?.[0];
+      if (refused) throw new Error(`Reddit refused it: ${[].concat(refused).slice(0, 2).join(" ").slice(0, 200)}`);
+    } else {
+      throw new Error("Copy the reply and post it yourself");
+    }
+  }
+
+  return { via, authorize, exchange, fresh, publish, publishVideo, sendReply, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
 }
 
 export type Social = ReturnType<typeof createSocial>;

@@ -28,6 +28,7 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 | "Open" fills the site's compose box | Publish to X and LinkedIn |
 | Paste comments | Fetch X, Reddit, YouTube and Instagram comments (LinkedIn offers no way to read them) |
 | Download the video | Publish it to YouTube or Instagram |
+| Copy a reply | Send it on X, Reddit, YouTube or Instagram |
 | Silent video with captions | Voiceover |
 
 ## On a Sprite

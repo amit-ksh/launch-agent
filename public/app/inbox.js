@@ -7,7 +7,9 @@ const upsell = (title, text) => empty("bubble", title, text, link("See plans", "
 
 export async function inbox(ctx) {
   if (!ctx.state.me.inbox) return [head("Inbox"), upsell("The inbox is part of Pro", "Bring replies in, sort them and turn requests into ideas.")];
-  const comments = await api("/api/comments");
+  const [comments, connections] = await Promise.all([api("/api/comments"), api("/api/connections")]);
+  // A pasted comment has no address to reply to.
+  const canSend = (comment) => !comment.external_id.startsWith("paste:") && connections.some((c) => c.provider === comment.source.toLowerCase() && c.label);
 
   const source = el("select", {}, ["Reddit", "X", "LinkedIn", "Indie Hackers", "Other"].map((s) => el("option", { textContent: s, value: s })));
   const text = el("textarea", { rows: 4, placeholder: "name: their comment\n\nanother name: another comment" });
@@ -56,7 +58,6 @@ export async function inbox(ctx) {
     const reply = el("textarea", { rows: 2, value: comment.reply ?? "", placeholder: "Your reply", "aria-label": "Your reply" });
     const patch = (body) => api(`/api/comments/${comment.id}`, { method: "PATCH", body });
     reply.onchange = () => patch({ reply: reply.value }).then(() => toast("Saved"), (error) => toast(error.message, true));
-    const fromX = comment.source === "X" && !comment.external_id.startsWith("paste:");
     const answered = comment.reply_status !== "open";
     return el("article", { className: "card comment" },
       el("div", { className: "row between" },
@@ -65,9 +66,9 @@ export async function inbox(ctx) {
       el("p", { className: "bubble", textContent: comment.body }),
       reply,
       el("div", { className: "row" },
-        fromX && !answered
+        canSend(comment) && !answered
           ? button("Send reply", async () => {
-              if (!(await ask({ title: "Send this reply on X?", text: reply.value, yes: "Send" }))) return;
+              if (!(await ask({ title: `Send this reply on ${comment.source}?`, text: reply.value, yes: "Send" }))) return;
               await patch({ reply: reply.value });
               await api(`/api/comments/${comment.id}/send`, { method: "POST" });
               ctx.reload();

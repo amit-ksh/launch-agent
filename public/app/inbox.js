@@ -22,7 +22,7 @@ export async function inbox(ctx) {
       }, "btn tang"),
       button("Fetch replies", async () => {
         const { added, checked } = await api("/api/comments/sync", { method: "POST" });
-        toast(checked ? `Added ${added}` : "No posts from this week to check. For Reddit, add the post's link when you mark it posted");
+        toast(checked ? `Added ${added}` : "No posts to check yet. For Reddit, add the post's link when you mark it posted");
         ctx.reload();
       }, "btn ghost"),
       ctx.state.config.youtube

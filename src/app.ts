@@ -595,7 +595,8 @@ export function createApp(config: Config, deps: AppDeps) {
     const x = connection(ctx.user.id, "x");
     const reddit = connection(ctx.user.id, "reddit");
     const youtube = connection(ctx.user.id, "youtube");
-    if (!x && !reddit && !youtube) throw new HttpError(409, "Connect X, Reddit or YouTube on the Account page first");
+    const instagram = connection(ctx.user.id, "instagram");
+    if (!x && !reddit && !youtube && !instagram) throw new HttpError(409, "Connect X, Reddit, YouTube or Instagram on the Account page first");
     let added = 0;
     let checked = 0;
     try {
@@ -619,6 +620,11 @@ export function createApp(config: Config, deps: AppDeps) {
           added += addComments(ctx.user.id, "YouTube", null, await social.youtubeComments(sent.url, { userId: ctx.user.id, token: youtube }));
           checked++;
         }
+      }
+      if (instagram) {
+        const read = await social.instagramComments(ctx.user.id, instagram);
+        added += addComments(ctx.user.id, "Instagram", null, read.comments);
+        checked += read.posts;
       }
     } catch (error) {
       throw new HttpError(502, (error as Error).message);

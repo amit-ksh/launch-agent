@@ -26,7 +26,7 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 | Email and password sign-in | WorkOS sign-in |
 | Everything free, capped per day | Paddle plans and one-time kit |
 | "Open" fills the site's compose box | Publish to X and LinkedIn |
-| Paste comments | Fetch X, Reddit and YouTube comments |
+| Paste comments | Fetch X, Reddit, YouTube and Instagram comments (LinkedIn offers no way to read them) |
 | Download the video | Publish it to YouTube or Instagram |
 | Silent video with captions | Voiceover |
 
@@ -48,7 +48,7 @@ Tested: the automated tests; a real analysis, kit, comment sorting, ideas and we
 
 Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
 
-Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn, Reddit, YouTube or Instagram, and reading YouTube through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
+Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn, Reddit, YouTube or Instagram, and reading YouTube or Instagram comments through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
 
 ## Safety
 

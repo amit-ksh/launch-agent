@@ -1,0 +1,52 @@
+// A claim survives only if its quote really is in the file or page it names.
+// This proves the quote exists, not that it supports the claim: the user still judges that.
+import type { Claim, Draft, Kit, SourceFile, VerifiedClaim } from "./types.ts";
+
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+
+export function findLine(text: string, quote: string): number | undefined {
+  const words = squash(quote).split(" ").map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const match = new RegExp(words.join("\\s+")).exec(text);
+  return match ? text.slice(0, match.index).split("\n").length : undefined;
+}
+
+export function verifyClaims(claims: Claim[], sources: SourceFile[]): VerifiedClaim[] {
+  const seen = new Set<string>();
+  const verified: VerifiedClaim[] = [];
+  for (const claim of claims) {
+    const source = sources.find((entry) => entry.id === claim.source);
+    if (!source || seen.has(claim.id) || squash(claim.quote).length < 8) continue;
+    const line = findLine(source.text, claim.quote);
+    if (line === undefined) continue;
+    seen.add(claim.id);
+    const anchor = source.id === "page" ? "" : /\.mdx?$/i.test(source.id) ? `?plain=1#L${line}` : `#L${line}`;
+    verified.push({ ...claim, link: source.url + anchor });
+  }
+  return verified;
+}
+
+const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g) ?? [];
+
+/** Flags drafts that cite nothing, cite unknown claims, or state numbers no source contains. */
+export function checkKit(kit: Kit, claims: VerifiedClaim[]): string[] {
+  const known = new Map(claims.map((claim) => [claim.id, claim]));
+  const drafts: [string, Draft][] = [
+    ["README", kit.readme],
+    ["Headline", kit.headline],
+    ["Subheading", kit.subhead],
+    ...kit.posts.map((post): [string, Draft] => [`${post.channel} post`, post]),
+    ...kit.demo.map((step, i): [string, Draft] => [`Demo step ${i + 1}`, step]),
+  ];
+  const warnings: string[] = [];
+  for (const [name, draft] of drafts) {
+    const unknown = draft.claimIds.filter((id) => !known.has(id));
+    if (unknown.length) warnings.push(`${name} cites a claim that was removed or never verified`);
+    if (!draft.claimIds.length && name !== "Headline") warnings.push(`${name} cites no source. Check it by hand`);
+    const supported = new Set(
+      draft.claimIds.flatMap((id) => numbers(`${known.get(id)?.quote ?? ""} ${known.get(id)?.text ?? ""}`)),
+    );
+    const loose = numbers(draft.text.replace(/^\s*(\d+\.|#+)\s/gm, "")).filter((n) => !supported.has(n));
+    if (loose.length) warnings.push(`${name} states ${[...new Set(loose)].join(", ")}, which its sources do not show`);
+  }
+  return warnings;
+}

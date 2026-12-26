@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy to a Fly Sprite from Git Bash, macOS or Linux. NOT YET RUN: needs a card on the Fly org.
+# Deploy to a Fly Sprite from Git Bash, macOS or Linux. Sprites bill by use: see SPEND_LIMIT below.
 #   bash scripts/deploy-sprite.sh
 #   ANTHROPIC_GATEWAY_URL=http://sprite.internal/v1/gateway/anthropic/<id> bash scripts/deploy-sprite.sh
 # The Sprite's address stays private. Make it public yourself when ready (printed at the end).

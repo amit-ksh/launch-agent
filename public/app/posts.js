@@ -84,7 +84,7 @@ function card(ctx, post) {
     tomorrow.setHours(9, 0, 0, 0);
     const answer = await ask({
       title: "When should it go out?",
-      text: post.auto ? "It is sent for you at this time." : "You will see it here as due, ready to post.",
+      text: post.auto ? "It is sent for you at this time. If the app is not running then and is over an hour late, it waits for you instead." : "You will see it here as due, ready to post.",
       fields: [{ name: "at", label: "Date and time", type: "datetime-local", required: true, value: localInput(tomorrow), min: localInput(new Date()) }],
       yes: "Approve",
     });

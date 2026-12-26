@@ -522,3 +522,39 @@ test("an app address typed without https is accepted, unsafe ones are not", () =
     assert.equal(run.status, 202);
     assert.equal((await a("GET", `/api/runs/${run.body.id}`)).body.appUrl, "https://example.com/app");
   }));
+
+test("a scheduled post that is long overdue is held, not sent", () =>
+  withApp({ X_CLIENT_ID: "x" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const me = (await a("GET", "/api/me")).body.user;
+    app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, 'x', '@dev', ?, ?)", me.id, app.db.seal({ accessToken: "t", expiresAt: Date.now() + 1e8, label: "@dev" }), new Date().toISOString());
+    const make = async (text: string, minutesAgo: number) => {
+      const { id } = (await a("POST", "/api/posts", { channel: "X", body: text })).body;
+      await a("POST", `/api/posts/${id}/approve`, { scheduledAt: Date.now() });
+      app.db.run("UPDATE posts SET scheduled_at = ? WHERE id = ?", Date.now() - minutesAgo * 60_000, id);
+      return id;
+    };
+    const old = await make("Launch day!", 3 * 24 * 60);
+    const recent = await make("Just due", 5);
+    const before = sent.filter((s) => s.url.endsWith("/2/tweets")).length;
+    await app.publishDue();
+    const posts = (await a("GET", "/api/posts")).body;
+    assert.equal(posts.find((p: any) => p.id === recent).status, "published");
+    assert.equal(posts.find((p: any) => p.id === old).status, "failed");
+    assert.match(posts.find((p: any) => p.id === old).error, /not running/);
+    assert.equal(sent.filter((s) => s.url.endsWith("/2/tweets")).length, before + 1);
+  }));
+
+test("someone who bought a kit is shown the video that comes with it", () =>
+  withApp({ PADDLE_API_KEY: "k", PADDLE_CLIENT_TOKEN: "test_t", PADDLE_WEBHOOK_SECRET: "s", PADDLE_PRICE_KIT: "pri_k", PADDLE_PRICE_PRO: "pri_p", PADDLE_PRICE_STUDIO: "pri_s" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const run = await analysed(a);
+    const refused = await a("POST", "/api/videos", { runId: run.id });
+    assert.equal(refused.status, 402);
+    assert.match(refused.body.error, /does not include videos/);
+    const me = (await a("GET", "/api/me")).body;
+    assert.equal(me.usage.video.limit, 0);
+    app.db.run("INSERT INTO purchases (transaction_id, user_id, repo, created_at) VALUES ('t1', ?, ?, ?)", me.user.id, run.repo, new Date().toISOString());
+    assert.equal((await a("GET", "/api/me")).body.usage.video.limit, 1);
+    assert.equal((await a("POST", "/api/videos", { runId: run.id })).status, 202);
+  }));

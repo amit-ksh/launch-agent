@@ -511,3 +511,14 @@ test("an origin that is not a web address is refused, not an error", () =>
     const anon = await user();
     assert.equal((await anon("POST", "/api/auth/signup", { email: "n@example.com", password: "long-password-1" }, { origin: "null" })).status, 403);
   }));
+
+test("an app address typed without https is accepted, unsafe ones are not", () =>
+  withApp({}, async (_app, user) => {
+    const a = await user("one@example.com");
+    for (const appUrl of ["javascript:alert(1)", "localhost:3000", "http://127.0.0.1", ""]) {
+      assert.equal((await a("POST", "/api/runs", { repo: "a/b", appUrl })).status, 400, appUrl);
+    }
+    const run = await a("POST", "/api/runs", { repo: "a/b", appUrl: "example.com/app" });
+    assert.equal(run.status, 202);
+    assert.equal((await a("GET", `/api/runs/${run.body.id}`)).body.appUrl, "https://example.com/app");
+  }));

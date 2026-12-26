@@ -111,7 +111,9 @@ export function createApp(config: Config, deps: AppDeps) {
     try {
       const parsed = parseRepo(String(body.repo ?? ""));
       repo = `${parsed.owner}/${parsed.repo}`;
-      appUrl = parsePublicUrl(String(body.appUrl ?? "")).href;
+      // People type "yourapp.com", so a missing https:// is filled in.
+      const typed = String(body.appUrl ?? "").trim();
+      appUrl = parsePublicUrl(!typed || /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`).href;
     } catch (error) {
       throw new HttpError(400, (error as Error).message);
     }

@@ -55,7 +55,8 @@ let signedIn = false;
 document.getElementById("start").onsubmit = (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
-  sessionStorage.setItem("pending-run", JSON.stringify({ repo: form.get("repo"), appUrl: form.get("appUrl") }));
+  // "go" asks the app to start at once: the visitor has already pressed Analyze
+  sessionStorage.setItem("pending-run", JSON.stringify({ repo: form.get("repo"), appUrl: form.get("appUrl"), go: true }));
   location.href = signedIn ? "/app#/launch" : "/login?mode=signup";
 };
 

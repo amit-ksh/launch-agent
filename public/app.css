@@ -236,6 +236,9 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 18px 0
   .side nav a { flex: none; flex-direction: column; gap: 5px; padding: 7px 12px; font-size: .72rem; border-radius: var(--r-s); }
   .side nav a:hover { translate: none; }
   #view { padding-bottom: 110px; }
+  /* with posts waiting, they come before the writing box and calendar */
+  #view:has(.card.post) { display: flex; flex-direction: column; }
+  #view:has(.card.post) > .two { order: 2; }
   .shots { grid-template-columns: 1fr; } .shots img:last-child { max-width: 200px; }
   .toasts { bottom: 86px; }
   .linkrow { grid-template-columns: repeat(3, 1fr); }

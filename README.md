@@ -1,0 +1,67 @@
+# Launch agent
+
+For indie developers: paste a public GitHub repo and a live app link, get a page review, launch drafts where each claim points to your own code, a demo video, a posting queue, a reply inbox, an ideas board and a weekly plan.
+
+Built for Fly.io Hack-mas 2026. "Launch agent" is a working name.
+
+## Run it on your machine
+
+```sh
+pnpm install
+pnpm start                      # http://127.0.0.1:8080
+```
+
+Needs Node 22.16+, ffmpeg (for videos) and Chrome, Edge or Playwright's Chromium (for screenshots and videos).
+
+AI access, pick one:
+
+- `NEBIUS_API_KEY` for Nebius Token Factory (used whenever it is set)
+- `ant auth login` or set `ANTHROPIC_API_KEY` (ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)
+- `MODEL_PROVIDER=claude-cli pnpm start` uses your signed-in Claude Code with its tools off. Local testing only.
+
+Everything else is optional and listed in `.env.example`. A feature without its keys says so in the app.
+
+| Without keys | With keys |
+| --- | --- |
+| Email and password sign-in | WorkOS sign-in |
+| Everything free, capped per day | Paddle plans and one-time kit |
+| "Open" fills the site's compose box | Publish to X and LinkedIn |
+| Paste comments | Fetch X, Reddit and YouTube comments |
+| Silent video with captions | Voiceover |
+
+## On a Sprite
+
+The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It makes a small Sprite that sleeps when idle, and caps its spending at $3 a month (`SPEND_LIMIT`), because going past Fly's free $5 bills the whole month. Service keys you fill in a local `.env` are copied to the Sprite on each deploy; the Sprite keeps its own address, secret and invite code. Removing a key locally does not remove it from the Sprite. By hand:
+
+1. Add the GitHub connector in the Fly dashboard and allow the Sprite (and the Anthropic one if you use Claude).
+2. Copy the project, then `pnpm install`, `pnpm exec playwright-core install --with-deps chromium`, and install ffmpeg.
+3. Set `HOST=0.0.0.0`, `PUBLIC_URL`, `APP_SECRET`, `INVITE_CODE` and the gateway URLs, such as `http://sprite.internal/v1/gateway/anthropic/<id>`.
+   For Composio, also set the project's verifier URL to `PUBLIC_URL/connect/composio/verify`. It covers the whole Composio project, so use a project of its own.
+4. Run it as a service: `sprite-env services create web --cmd node --args --env-file=.env,--experimental-strip-types,src/server.ts --http-port 8080`
+5. Make the URL public: `fly sprites config update --url-auth public`
+6. A sleeping Sprite sends nothing: add an automation that wakes it every few minutes if you schedule posts.
+
+## What has and has not been tested
+
+Tested: the automated tests; a real analysis, kit, comment sorting, ideas and weekly plan against a public repo on Nebius (GLM-5.4 and gpt-oss-120b); the same plus a video through the Claude Code provider; the screens in a browser at desktop and phone sizes.
+
+Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots and a voiced video.
+
+Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn or Reddit, reading YouTube through Composio, and an AI run on the Sprite. Each follows the provider's documentation and is covered, where possible, by stand-ins.
+
+## Safety
+
+- Pasted links cannot reach private addresses, including the connector gateway. The screenshot browser gets every page through that guard, sends only GET and submits no forms.
+- Private repos are refused, even when a connector account can see them. Repo code is never run.
+- Repo, page and comment text is treated as material, never as instructions.
+- A claim is kept only if its quote exists in the named source. That does not prove the quote supports it.
+- Each user sees only their own data. Passwords use scrypt; account tokens are encrypted; webhooks are checked by signature.
+- Only approved posts are sent.
+- Known limits: email addresses are not verified in password mode; signup counts from the tracking pixel can be inflated; limits are kept in one server's memory.
+
+## Develop
+
+```sh
+pnpm test
+pnpm typecheck
+```

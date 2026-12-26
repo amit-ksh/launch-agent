@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: D; src: url(__DISPLAY_FONT__); font-weight: 200 800; }
+@font-face { font-family: H; src: url(__HAND_FONT__); }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { width: 100vw; height: 100vh; overflow: hidden; font-family: D, sans-serif; color: #1d0b33; background: #faf5ec; }
+.scene { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vmin; padding: 8vmin; text-align: center; }
+.big { font-size: 17vmin; font-weight: 800; letter-spacing: -0.045em; line-height: .95; max-width: 100%; overflow-wrap: anywhere; }
+.line { font-size: 6vmin; font-weight: 600; max-width: 22em; line-height: 1.2; }
+.claim { font-size: 9.4vmin; font-weight: 800; letter-spacing: -0.03em; line-height: 1.08; max-width: 14em; }
+.num { font-family: H; font-size: 14vmin; }
+.pill { display: inline-block; padding: 1.6vmin 4vmin; border-radius: 99px; background: #2a0f47; color: #ffe257; font-size: 5vmin; font-weight: 800; overflow-wrap: anywhere; }
+.frame { position: relative; overflow: hidden; border: 1.4vmin solid #1d0b33; border-radius: 3vmin; background: #fff; box-shadow: 0 4vmin 8vmin -3vmin rgba(42,15,71,.6); }
+.frame img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: 50% 20%; }
+.wide .frame { width: 112vmin; height: 70vmin; }
+.tall .frame { width: 66vmin; height: 118vmin; border-radius: 9vmin; }
+.blob { position: absolute; border-radius: 30%; }
+</style>
+<body></body>
+<script>
+const data = __DATA__;
+const palette = { title: ["#ffe257", "#ff9fe0", "#ff6a2b"], screen: ["#cfe1ff", "#baf2d3", "#ffe257"], claim: ["#baf2d3", "#ff9fe0", "#cfe1ff"], end: ["#ff6a2b", "#ffe257", "#ff9fe0"] };
+const claimBack = ["#ffe257", "#ff9fe0", "#baf2d3"];
+document.body.className = data.format;
+
+const el = (cls, text) => Object.assign(document.createElement("div"), { className: cls, textContent: text ?? "" });
+let claimCount = 0;
+const nodes = data.scenes.map((scene) => {
+  const root = el("scene");
+  const colors = palette[scene.kind];
+  root.style.background = scene.kind === "claim" ? claimBack[claimCount++ % 3] : scene.kind === "end" ? "#ff6a2b" : "#faf5ec";
+  const blobs = colors.map((color, i) => {
+    const blob = el("blob");
+    Object.assign(blob.style, { background: color, width: 18 + i * 7 + "vmin", height: 18 + i * 7 + "vmin",
+      left: ["-6%", "84%", "76%"][i], top: ["8%", "-8%", "80%"][i], opacity: ".75" });
+    root.append(blob);
+    return blob;
+  });
+  const parts = [];
+  if (scene.kind === "title") parts.push(el("big", scene.heading), el("line", scene.line));
+  if (scene.kind === "screen") {
+    if (data.shot) {
+      const frame = el("frame");
+      const img = document.createElement("img");
+      img.src = data.shot;
+      frame.append(img);
+      parts.push(frame);
+    }
+    parts.push(el("line", scene.line));
+  }
+  if (scene.kind === "claim") parts.push(el("num", scene.heading), el("claim", scene.line));
+  if (scene.kind === "end") parts.push(el("big", scene.heading), el("pill", scene.line));
+  parts.forEach((part) => { part.style.position = "relative"; root.append(part); });
+  document.body.append(root);
+  return { root, parts, blobs, scene };
+});
+
+const clamp = (v) => Math.min(1, Math.max(0, v));
+const back = (t) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2); // ease with a small overshoot
+
+window.seek = (time) => {
+  let start = 0;
+  nodes.forEach(({ root, parts, blobs, scene }, index) => {
+    const local = time - start;
+    const active = local >= 0 && (local < scene.seconds || index === nodes.length - 1);
+    start += scene.seconds;
+    root.style.display = active ? "flex" : "none";
+    if (!active) return;
+    parts.forEach((part, i) => {
+      // The opening frame is already settled, so thumbnails are not blank.
+      const t = index === 0 ? 1 : clamp((local - i * 0.18) / 0.55);
+      const leave = index === nodes.length - 1 ? 0 : clamp((local - (scene.seconds - 0.25)) / 0.25);
+      part.style.opacity = clamp(t * 1.6) * (1 - leave);
+      part.style.transform = `translateY(${(1 - back(t)) * 70 - leave * 40}px) scale(${0.94 + back(t) * 0.06})`;
+    });
+    blobs.forEach((blob, i) => (blob.style.transform = `translate(${Math.sin(local * 0.8 + i) * 18}px, ${Math.cos(local * 0.6 + i * 2) * 22}px) rotate(${local * (12 + i * 5)}deg)`));
+    const img = root.querySelector("img");
+    if (img) img.style.transform = `scale(${1 + clamp(local / scene.seconds) * 0.12})`;
+  });
+};
+seek(0);
+</script>

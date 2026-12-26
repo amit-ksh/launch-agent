@@ -1,0 +1,809 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createAuth } from "./auth.ts";
+import { createBilling } from "./billing.ts";
+import type { Config } from "./config.ts";
+import { Db, now } from "./db.ts";
+import { createServer, HttpError, rateLimiter, Router, sendFile, type Ctx } from "./http.ts";
+import { parsePublicUrl } from "./net/guard.ts";
+import { analyze, writeKit, type Deps } from "./pipeline.ts";
+import { composioUser } from "./composio.ts";
+import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PROVIDERS, redditPostId, type Channel, type Provider, type Token } from "./social.ts";
+import { parseRepo } from "./sources/github.ts";
+import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
+import type { Kit, Model, Run } from "./types.ts";
+import { checkKit } from "./verify.ts";
+import { captions, deepgramSpeaker, renderVideo, type Format, type Speak } from "./video.ts";
+
+const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
+const MAX_ACTIVE = 2;
+
+export interface AppDeps {
+  fetchRepo: Deps["fetchRepo"];
+  fetchPage: Deps["fetchPage"];
+  fetchCommits: (repo: string) => Promise<string[]>;
+  capture?: Deps["capture"];
+  model: Model;
+  fastModel: Model;
+  render?: typeof renderVideo;
+  speak?: Speak;
+  fetchImpl?: typeof fetch;
+}
+
+interface PostRow {
+  id: string; user_id: string; run_id: string | null; channel: Channel; title: string; body: string; status: string;
+  scheduled_at: number | null; published_at: number | null; external_id: string | null; url: string | null; error: string | null; created_at: string;
+}
+interface VideoRow { id: string; user_id: string; run_id: string; format: Format; status: string; step: string; error: string | null; seconds: number | null; voice: number; created_at: string }
+
+export function createApp(config: Config, deps: AppDeps) {
+  const db = new Db(config.dataDir, config.secret);
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const auth = createAuth(db, config, fetchImpl);
+  const billing = createBilling(db, config, fetchImpl);
+  const social = createSocial(config, fetchImpl);
+  const speak = deps.speak ?? (config.deepgram ? deepgramSpeaker(config.deepgram, fetchImpl) : undefined);
+  const render = deps.render ?? renderVideo;
+  const router = new Router();
+
+  // Long jobs: one per id, a few at a time, at most one per user.
+  const active = new Map<string, { userId: string; run?: Run }>();
+  let day = "";
+  let runsToday = 0;
+
+  function begin(id: string, userId: string, run?: Run) {
+    if (active.has(id)) throw new HttpError(409, "Already working on that");
+    if ([...active.values()].some((job) => job.userId === userId)) throw new HttpError(429, "Wait for your current job to finish");
+    if (active.size >= MAX_ACTIVE) throw new HttpError(429, "The server is busy. Try again in a minute");
+    const today = now().slice(0, 10);
+    if (day !== today) [day, runsToday] = [today, 0];
+    if (++runsToday > config.dailyRunCap) throw new HttpError(429, "This server has reached its daily limit");
+    active.set(id, { userId, run });
+  }
+  const background = (id: string, job: () => Promise<void>, failed: (error: Error) => void | Promise<void>) => {
+    job()
+      .catch(async (error: Error) => {
+        console.error(`job ${id}: ${error.stack}`);
+        await failed(error);
+      })
+      .catch((error) => console.error(error))
+      .finally(() => active.delete(id));
+  };
+
+  // ---- runs ----------------------------------------------------------------
+  const runDir = (id: string) => path.join(config.dataDir, "runs", id);
+  const saveRun = (userId: string) => async (run: Run) => {
+    db.run("INSERT INTO runs (id, user_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", run.id, userId, run.createdAt, JSON.stringify(run));
+  };
+  const saveImage = async (runId: string, name: string, data: Buffer) => {
+    await mkdir(runDir(runId), { recursive: true });
+    await writeFile(path.join(runDir(runId), name), data);
+  };
+  function loadRun(userId: string, id: string): Run {
+    const row = db.get<{ data: string }>("SELECT data FROM runs WHERE id = ? AND user_id = ?", id, userId);
+    if (!row) throw new HttpError(404, "Run not found");
+    const running = active.get(id)?.run;
+    if (running) return running;
+    const run = JSON.parse(row.data) as Run;
+    // Saved mid-way by a process that has since stopped.
+    if (run.status === "analyzing") Object.assign(run, { status: "failed", error: "Interrupted. Start again." });
+    if (run.status === "writing") run.status = "ready";
+    return run;
+  }
+  const userRuns = (userId: string) =>
+    db.all<{ id: string }>("SELECT id FROM runs WHERE user_id = ? ORDER BY created_at DESC", userId).map((row) => loadRun(userId, row.id));
+  const latestProfile = (userId: string) => userRuns(userId).find((run) => run.profile);
+
+  /** Free accounts see the headline and the X post; the rest is kept, ready for an upgrade. */
+  function present(userId: string, run: Run) {
+    const full = billing.planFor(userId).fullKit || billing.boughtKit(userId, run.repo);
+    if (!run.kit || full) return { ...run, locked: false };
+    const none = { text: "", claimIds: [] };
+    const kit: Kit = { readme: none, headline: run.kit.headline, subhead: none, posts: run.kit.posts.filter((p) => p.channel === "X"), demo: [] };
+    return { ...run, kit, kitWarnings: [], locked: true };
+  }
+
+  router.add("POST", "/api/runs", async (ctx) => {
+    const body = await ctx.body();
+    let repo: string, appUrl: string;
+    try {
+      const parsed = parseRepo(String(body.repo ?? ""));
+      repo = `${parsed.owner}/${parsed.repo}`;
+      appUrl = parsePublicUrl(String(body.appUrl ?? "")).href;
+    } catch (error) {
+      throw new HttpError(400, (error as Error).message);
+    }
+    const plan = billing.planFor(ctx.user.id);
+    const products = new Set(userRuns(ctx.user.id).filter((r) => r.status !== "failed").map((r) => r.repo.toLowerCase()));
+    if (!products.has(repo.toLowerCase()) && products.size >= plan.products) {
+      throw new HttpError(402, `Your plan covers ${plan.products} product${plan.products > 1 ? "s" : ""}. Delete its runs or upgrade`);
+    }
+    const run: Run = { id: randomUUID(), createdAt: now(), repo, appUrl, status: "analyzing", step: "Starting", screenshots: [], warnings: [] };
+    begin(run.id, ctx.user.id, run);
+    try {
+      billing.spend(ctx.user.id, "analysis");
+    } catch (error) {
+      active.delete(run.id);
+      throw error;
+    }
+    const save = saveRun(ctx.user.id);
+    await save(run);
+    background(run.id, () => analyze(run, { ...deps, save, saveImage }), async (error) => {
+      Object.assign(run, { status: "failed", error: error.message });
+      billing.refund(ctx.user.id, "analysis");
+      await save(run);
+    });
+    ctx.json({ id: run.id }, 202);
+  });
+
+  router.add("GET", "/api/runs", (ctx) =>
+    userRuns(ctx.user.id).map((r) => ({ id: r.id, repo: r.repo, appUrl: r.appUrl, createdAt: r.createdAt, status: r.status, name: r.profile?.name, hasKit: Boolean(r.kit) })),
+  );
+  router.add("GET", "/api/runs/:id", (ctx) => present(ctx.user.id, loadRun(ctx.user.id, ctx.params.id)));
+
+  router.add("POST", "/api/runs/:id/kit", async (ctx) => {
+    const run = loadRun(ctx.user.id, ctx.params.id);
+    if (!run.profile) throw new HttpError(409, "This run is not ready");
+    const body = await ctx.body();
+    const excluded = new Set(Array.isArray(body.exclude) ? body.exclude : []);
+    const claims = run.profile.claims.filter((claim) => !excluded.has(claim.id));
+    if (!claims.length) throw new HttpError(400, "Keep at least one claim");
+    begin(run.id, ctx.user.id, run);
+    try {
+      billing.spend(ctx.user.id, "ai");
+    } catch (error) {
+      active.delete(run.id);
+      throw error;
+    }
+    delete run.error;
+    run.status = "writing";
+    background(run.id, () => writeKit(run, claims, { model: deps.model, save: saveRun(ctx.user.id) }), async (error) => {
+      Object.assign(run, { status: "ready", error: error.message });
+      billing.refund(ctx.user.id, "ai");
+      await saveRun(ctx.user.id)(run);
+    });
+    ctx.json({ id: run.id }, 202);
+  });
+
+  // Saves the user's own edits to the drafts.
+  router.add("PUT", "/api/runs/:id/kit", async (ctx) => {
+    const run = loadRun(ctx.user.id, ctx.params.id);
+    if (!run.kit || active.has(run.id)) throw new HttpError(409, "There is no kit to edit yet");
+    if (present(ctx.user.id, run).locked) throw new HttpError(402, "Upgrade to edit and download the full kit");
+    const { edits } = await ctx.body<{ edits?: Record<string, string> }>();
+    const kit = run.kit;
+    const targets: Record<string, { text: string }> = { readme: kit.readme, headline: kit.headline, subhead: kit.subhead };
+    kit.posts.forEach((post, i) => (targets[`post-${i}`] = post));
+    kit.demo.forEach((step, i) => (targets[`demo-${i}`] = step));
+    for (const [key, value] of Object.entries(edits ?? {})) {
+      if (targets[key] && typeof value === "string") targets[key].text = value.slice(0, 10_000);
+    }
+    run.kitWarnings = checkKit(kit, run.profile!.claims);
+    await saveRun(ctx.user.id)(run);
+    return { warnings: run.kitWarnings };
+  });
+
+  router.add("GET", "/api/runs/:id/image/:name", async (ctx) => {
+    const run = loadRun(ctx.user.id, ctx.params.id);
+    if (!run.screenshots.includes(ctx.params.name)) throw new HttpError(404, "Not found");
+    await sendFile(ctx.res, path.join(runDir(run.id), ctx.params.name), "image/png");
+  });
+
+  router.add("DELETE", "/api/runs/:id", async (ctx) => {
+    const run = loadRun(ctx.user.id, ctx.params.id);
+    const videos = db.all<{ id: string }>("SELECT id FROM videos WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
+    if (active.has(run.id) || videos.some((v) => active.has(v.id))) throw new HttpError(409, "Wait for the run to finish");
+    for (const video of videos) await rm(path.join(config.dataDir, "videos", video.id), { recursive: true, force: true });
+    db.run("DELETE FROM videos WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
+    db.run("DELETE FROM runs WHERE id = ? AND user_id = ?", run.id, ctx.user.id);
+    await rm(runDir(run.id), { recursive: true, force: true });
+    return { deleted: true };
+  });
+
+  // ---- videos --------------------------------------------------------------
+  const videoDir = (id: string) => path.join(config.dataDir, "videos", id);
+  const loadVideo = (ctx: Ctx) => {
+    const row = db.get<VideoRow>("SELECT * FROM videos WHERE id = ? AND user_id = ?", ctx.params.id, ctx.user.id);
+    if (!row) throw new HttpError(404, "Video not found");
+    return row;
+  };
+
+  router.add("GET", "/api/videos", (ctx) =>
+    db.all<VideoRow>("SELECT * FROM videos WHERE user_id = ? ORDER BY created_at DESC", ctx.user.id).map((v) => ({
+      ...v,
+      status: v.status === "rendering" && !active.has(v.id) ? "failed" : v.status,
+      error: v.status === "rendering" && !active.has(v.id) ? "Interrupted. Make it again." : v.error,
+    })),
+  );
+
+  router.add("POST", "/api/videos", async (ctx) => {
+    const body = await ctx.body();
+    const run = loadRun(ctx.user.id, String(body.runId ?? ""));
+    if (!run.profile) throw new HttpError(409, "Analyze the product first");
+    if (body.voice && !speak) throw new HttpError(400, "Voiceover needs a Deepgram key on the server");
+    const format: Format = body.format === "tall" ? "tall" : "wide";
+    const id = randomUUID();
+    begin(id, ctx.user.id);
+    try {
+      billing.spend(ctx.user.id, "video", billing.boughtKit(ctx.user.id, run.repo) ? 1 : 0);
+    } catch (error) {
+      active.delete(id);
+      throw error;
+    }
+    db.run("INSERT INTO videos (id, user_id, run_id, format, status, step, voice, created_at) VALUES (?, ?, ?, ?, 'rendering', 'Starting', ?, ?)", id, ctx.user.id, run.id, format, body.voice ? 1 : 0, now());
+    await mkdir(videoDir(id), { recursive: true });
+    background(
+      id,
+      async () => {
+        const { seconds } = await render({
+          run, format, imageDir: runDir(run.id), outDir: videoDir(id), speak: body.voice ? speak : undefined,
+          onStep: (step) => void db.run("UPDATE videos SET step = ? WHERE id = ?", step, id),
+        });
+        db.run("UPDATE videos SET status = 'ready', step = 'Ready', seconds = ? WHERE id = ?", seconds, id);
+      },
+      (error) => {
+        billing.refund(ctx.user.id, "video");
+        db.run("UPDATE videos SET status = 'failed', step = 'Failed', error = ? WHERE id = ?", error.message, id);
+      },
+    );
+    ctx.json({ id }, 202);
+  });
+
+  router.add("GET", "/api/videos/:id/video.mp4", async (ctx) => {
+    const video = loadVideo(ctx);
+    const download = ctx.url.searchParams.has("download") ? "launch-demo.mp4" : undefined;
+    await sendFile(ctx.res, path.join(videoDir(video.id), "video.mp4"), "video/mp4", download);
+  });
+  router.add("GET", "/api/videos/:id/captions.srt", async (ctx) => {
+    await sendFile(ctx.res, path.join(videoDir(loadVideo(ctx).id), "captions.srt"), "text/plain; charset=utf-8", "captions.srt");
+  });
+  router.add("DELETE", "/api/videos/:id", async (ctx) => {
+    const video = loadVideo(ctx);
+    if (active.has(video.id)) throw new HttpError(409, "Wait for the video to finish");
+    db.run("DELETE FROM videos WHERE id = ?", video.id);
+    await rm(videoDir(video.id), { recursive: true, force: true });
+    return { deleted: true };
+  });
+
+  // ---- connections ---------------------------------------------------------
+  const connection = (userId: string, provider: Provider) => {
+    const row = db.get<{ data: string }>("SELECT data FROM connections WHERE user_id = ? AND provider = ?", userId, provider);
+    return row ? db.open<Token>(row.data) : undefined;
+  };
+  const storeConnection = (userId: string, provider: Provider, token: Token) =>
+    db.run(
+      "INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, provider) DO UPDATE SET label = excluded.label, data = excluded.data",
+      userId, provider, token.label, db.seal(token), now(),
+    );
+  async function liveToken(userId: string, provider: Provider): Promise<Token> {
+    const stored = connection(userId, provider);
+    if (!stored) throw new HttpError(409, "Connect the account first");
+    const token = await social.fresh(provider, stored);
+    if (token !== stored) storeConnection(userId, provider, token);
+    return token;
+  }
+  const oauth = new Map<string, { userId: string; provider: Provider; verifier: string; expires: number }>();
+
+  router.add("GET", "/api/connections", (ctx) =>
+    PROVIDERS.map((provider) => ({
+      provider,
+      available: Boolean(social.via(provider)),
+      label: db.get<{ label: string }>("SELECT label FROM connections WHERE user_id = ? AND provider = ?", ctx.user.id, provider)?.label ?? null,
+    })),
+  );
+
+  const connectFailed = "/app#/account?connect=failed";
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(config.publicUrl);
+  /** Keeps a Composio account, after checking it really belongs to the person signed in */
+  async function keepComposio(userId: string, accountId: string): Promise<void> {
+    const found = await social.composio!.account(accountId);
+    const provider = PROVIDERS.find((p) => p === found.app && social.via(p) === "composio");
+    if (!provider || !found.active || found.userId !== composioUser(userId)) throw new Error("That connection does not match this account");
+    storeConnection(userId, provider, await social.composioToken(userId, provider, accountId));
+  }
+  // Composio's "verifier URL": it sends the browser here, and nothing is connected until the signed-in user confirms it.
+  router.add("GET", "/connect/composio/verify", async (ctx) => {
+    const session = ctx.url.searchParams.get("session_uri") ?? "";
+    if (!social.composio || !session || session.length > 2000) return ctx.redirect(connectFailed);
+    try {
+      await keepComposio(ctx.user.id, await social.composio.completeAuth(ctx.user.id, session));
+      ctx.redirect("/app#/account?connect=done");
+    } catch (error) {
+      console.error((error as Error).message);
+      ctx.redirect(connectFailed);
+    }
+  });
+  // The plain return address carries no proof of who signed in, so it is trusted only on your own machine.
+  router.add("GET", "/connect/composio/callback", async (ctx) => {
+    const id = ctx.url.searchParams.get("connected_account_id") ?? "";
+    if (!social.composio || !id) return ctx.redirect(connectFailed);
+    if (!local) {
+      console.error("A Composio connection came back unverified. Set the project's verifier URL to PUBLIC_URL/connect/composio/verify");
+      return ctx.redirect(connectFailed);
+    }
+    try {
+      await keepComposio(ctx.user.id, id);
+      ctx.redirect("/app#/account?connect=done");
+    } catch (error) {
+      console.error((error as Error).message);
+      ctx.redirect(connectFailed);
+    }
+  });
+
+  router.add("GET", "/connect/:provider", async (ctx) => {
+    const provider = ctx.params.provider as Provider;
+    const way = PROVIDERS.includes(provider) ? social.via(provider) : undefined;
+    if (!way) throw new HttpError(404, "Not set up on this server");
+    if (way === "composio") {
+      try {
+        return ctx.redirect(await social.composio!.link(ctx.user.id, provider as "linkedin" | "reddit" | "youtube", `${config.publicUrl}/connect/composio/callback`));
+      } catch (error) {
+        console.error((error as Error).message);
+        return ctx.redirect(connectFailed);
+      }
+    }
+    const { url, state, verifier } = social.authorize(provider);
+    for (const [key, value] of oauth) if (value.expires < Date.now()) oauth.delete(key);
+    oauth.set(state, { userId: ctx.user.id, provider, verifier, expires: Date.now() + 600_000 });
+    ctx.redirect(url);
+  });
+  router.add("GET", "/connect/:provider/callback", async (ctx) => {
+    const state = ctx.url.searchParams.get("state") ?? "";
+    const code = ctx.url.searchParams.get("code");
+    const pending = oauth.get(state);
+    oauth.delete(state);
+    // The state must belong to this signed-in user, so nobody can attach their account to yours.
+    if (!code || !pending || pending.userId !== ctx.user.id || pending.provider !== ctx.params.provider || pending.expires < Date.now()) {
+      return ctx.redirect("/app#/account?connect=failed");
+    }
+    try {
+      storeConnection(ctx.user.id, pending.provider, await social.exchange(pending.provider, code, pending.verifier));
+      ctx.redirect("/app#/account?connect=done");
+    } catch (error) {
+      console.error((error as Error).message);
+      ctx.redirect("/app#/account?connect=failed");
+    }
+  });
+  router.add("DELETE", "/api/connections/:provider", async (ctx) => {
+    const held = connection(ctx.user.id, ctx.params.provider as Provider)?.composio;
+    // Disconnecting also removes the sign-in Composio holds.
+    if (held && social.composio) await social.composio.remove(held).catch((error) => console.error((error as Error).message));
+    db.run("DELETE FROM connections WHERE user_id = ? AND provider = ?", ctx.user.id, ctx.params.provider);
+    return { deleted: true };
+  });
+
+  // ---- posts ---------------------------------------------------------------
+  const providerFor = (channel: Channel): Provider | undefined => (channel === "X" ? "x" : channel === "LinkedIn" ? "linkedin" : channel === "Reddit" ? "reddit" : undefined);
+  function presentPost(userId: string, post: PostRow) {
+    const provider = providerFor(post.channel);
+    return {
+      ...post,
+      length: postLength(post.channel, post.body),
+      limit: LIMITS[post.channel],
+      // Reddit needs a subreddit chosen each time, so it is never sent on a timer
+      auto: post.channel !== "Reddit" && Boolean(provider && connection(userId, provider)),
+      ask: post.channel === "Reddit" && Boolean(connection(userId, "reddit")),
+      composeUrl: composeUrl(post.channel, post.title, post.body),
+    };
+  }
+  const loadPost = (ctx: Ctx) => {
+    const row = db.get<PostRow>("SELECT * FROM posts WHERE id = ? AND user_id = ?", ctx.params.id, ctx.user.id);
+    if (!row) throw new HttpError(404, "Post not found");
+    return row;
+  };
+  function postInput(body: Record<string, unknown>) {
+    const channel = String(body.channel) as Channel;
+    if (!CHANNELS.includes(channel)) throw new HttpError(400, "Pick a channel");
+    const text = String(body.body ?? "").trim();
+    if (!text) throw new HttpError(400, "Write something first");
+    if (postLength(channel, text) > LIMITS[channel]) throw new HttpError(400, `Too long for ${channel}`);
+    return { channel, text, title: String(body.title ?? "").trim().slice(0, 300) };
+  }
+
+  router.add("GET", "/api/posts", (ctx) =>
+    db.all<PostRow>("SELECT * FROM posts WHERE user_id = ? ORDER BY COALESCE(scheduled_at, published_at) IS NOT NULL, COALESCE(scheduled_at, published_at), created_at DESC", ctx.user.id).map((p) => presentPost(ctx.user.id, p)),
+  );
+  router.add("POST", "/api/posts", async (ctx) => {
+    const body = await ctx.body();
+    const { channel, text, title } = postInput(body);
+    if (db.get<{ n: number }>("SELECT COUNT(*) AS n FROM posts WHERE user_id = ?", ctx.user.id)!.n >= 500) throw new HttpError(429, "Delete some old posts first");
+    const id = randomUUID();
+    db.run("INSERT INTO posts (id, user_id, run_id, channel, title, body, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?)", id, ctx.user.id, body.runId ? String(body.runId) : null, channel, title, text, now());
+    return { id };
+  });
+  router.add("PATCH", "/api/posts/:id", async (ctx) => {
+    const post = loadPost(ctx);
+    if (post.status === "published" || post.status === "publishing") throw new HttpError(409, "That post has already gone out");
+    const { channel, text, title } = postInput({ ...post, ...(await ctx.body()) });
+    // Any edit sends it back to draft: what goes out is always what was approved.
+    db.run("UPDATE posts SET channel = ?, title = ?, body = ?, status = 'draft', scheduled_at = NULL, error = NULL WHERE id = ?", channel, title, text, post.id);
+    return { ok: true };
+  });
+  router.add("DELETE", "/api/posts/:id", (ctx) => {
+    db.run("DELETE FROM posts WHERE id = ?", loadPost(ctx).id);
+    return { deleted: true };
+  });
+  router.add("POST", "/api/posts/:id/approve", async (ctx) => {
+    const post = loadPost(ctx);
+    if (post.status === "published" || post.status === "publishing") throw new HttpError(409, "That post has already gone out");
+    const { scheduledAt } = await ctx.body<{ scheduledAt?: number }>();
+    const at = scheduledAt ? Number(scheduledAt) : null;
+    if (at !== null && !(at > Date.now() - 60_000 && at < Date.now() + 366 * 86_400_000)) throw new HttpError(400, "Pick a time in the coming year");
+    db.run("UPDATE posts SET status = ?, scheduled_at = ?, error = NULL WHERE id = ?", at ? "scheduled" : "approved", at, post.id);
+    return { ok: true };
+  });
+
+  async function publishPost(post: PostRow, subreddit?: string): Promise<void> {
+    const provider = providerFor(post.channel);
+    if (!provider) throw new HttpError(409, `Post to ${post.channel} yourself, then mark it as posted`);
+    if (provider === "reddit" && !post.title.trim()) throw new HttpError(400, "A Reddit post needs a title. Use Edit to add one");
+    const token = await liveToken(post.user_id, provider);
+    const link = post.channel === "X" && hasLink(post.body);
+    billing.spend(post.user_id, "post");
+    try {
+      if (link) billing.spend(post.user_id, "linkPost");
+    } catch (error) {
+      billing.refund(post.user_id, "post");
+      throw error;
+    }
+    // Claim the row first, so two callers cannot send it twice.
+    if (!db.run("UPDATE posts SET status = 'publishing' WHERE id = ? AND status IN ('approved','scheduled','failed')", post.id)) {
+      billing.refund(post.user_id, "post");
+      if (link) billing.refund(post.user_id, "linkPost");
+      throw new HttpError(409, "Approve the post first");
+    }
+    try {
+      const sent = provider === "reddit"
+        ? await social.redditSubmit(post.user_id, token, { title: post.title, text: post.body, subreddit })
+        : await social.publish(provider, token, post.body, undefined, post.user_id);
+      db.run("UPDATE posts SET status = 'published', published_at = ?, external_id = ?, url = ?, error = NULL WHERE id = ?", Date.now(), sent.id, sent.url, post.id);
+    } catch (error) {
+      billing.refund(post.user_id, "post");
+      if (link) billing.refund(post.user_id, "linkPost");
+      db.run("UPDATE posts SET status = 'failed', error = ? WHERE id = ?", (error as Error).message, post.id);
+      throw new HttpError(502, (error as Error).message);
+    }
+  }
+  router.add("POST", "/api/posts/:id/publish", async (ctx) => {
+    const post = loadPost(ctx);
+    if (!["approved", "scheduled", "failed"].includes(post.status)) throw new HttpError(409, "Approve the post first");
+    const { subreddit } = await ctx.body<{ subreddit?: string }>();
+    await publishPost(post, subreddit ? String(subreddit) : undefined);
+    return { ok: true };
+  });
+  router.add("POST", "/api/posts/:id/posted", async (ctx) => {
+    const post = loadPost(ctx);
+    const { url } = await ctx.body<{ url?: string }>();
+    let link: string | null = null;
+    if (url) {
+      try {
+        link = parsePublicUrl(String(url)).href;
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
+      }
+    }
+    db.run("UPDATE posts SET status = 'published', published_at = ?, url = ?, error = NULL WHERE id = ?", Date.now(), link, post.id);
+    return { ok: true };
+  });
+
+  /** Sends approved posts whose time has come, for connected accounts. */
+  async function publishDue(): Promise<void> {
+    const due = db.all<PostRow>("SELECT * FROM posts WHERE status = 'scheduled' AND scheduled_at <= ? ORDER BY scheduled_at LIMIT 10", Date.now());
+    for (const post of due) {
+      const provider = providerFor(post.channel);
+      if (!provider || provider === "reddit" || !connection(post.user_id, provider)) continue; // stays "due" for the user to post
+      try {
+        await publishPost(post);
+      } catch (error) {
+        db.run("UPDATE posts SET status = 'failed', error = ? WHERE id = ? AND status = 'scheduled'", (error as Error).message, post.id);
+      }
+    }
+  }
+
+  // ---- inbox ---------------------------------------------------------------
+  const inboxOnly = (userId: string) => {
+    if (!billing.planFor(userId).inbox) throw new HttpError(402, "The inbox and ideas board are part of Pro");
+  };
+  const addComments = (userId: string, source: string, postId: string | null, items: { externalId: string; author: string; body: string }[]) =>
+    items.reduce(
+      (added, item) =>
+        added +
+        db.run("INSERT OR IGNORE INTO comments (id, user_id, post_id, source, external_id, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          randomUUID(), userId, postId, source, item.externalId, item.author.slice(0, 80), item.body.slice(0, 1500), now()),
+      0,
+    );
+  interface CommentRow { id: string; source: string; post_id: string | null; external_id: string; body: string; reply: string | null; reply_status: string; category: string | null }
+  const loadComment = (ctx: Ctx) => {
+    const row = db.get<CommentRow>("SELECT * FROM comments WHERE id = ? AND user_id = ?", ctx.params.id, ctx.user.id);
+    if (!row) throw new HttpError(404, "Comment not found");
+    return row;
+  };
+
+  router.add("GET", "/api/comments", (ctx) => db.all("SELECT * FROM comments WHERE user_id = ? ORDER BY created_at DESC LIMIT 300", ctx.user.id));
+  router.add("POST", "/api/comments", async (ctx) => {
+    inboxOnly(ctx.user.id);
+    const body = await ctx.body();
+    const source = CHANNELS.find((c) => c === body.source) ?? "Other";
+    const items = parsePasted(String(body.text ?? "")).map((c) => ({ ...c, externalId: `paste:${c.author}:${c.body.slice(0, 120)}` }));
+    if (!items.length) throw new HttpError(400, "Paste at least one comment");
+    return { added: addComments(ctx.user.id, source, null, items) };
+  });
+  router.add("POST", "/api/comments/sync", async (ctx) => {
+    inboxOnly(ctx.user.id);
+    const body = await ctx.body();
+    if (body.youtube) {
+      const held = connection(ctx.user.id, "youtube");
+      if (!held && !config.youtubeKey) throw new HttpError(400, "Connect YouTube on the Account page first");
+      try {
+        return { added: addComments(ctx.user.id, "YouTube", null, await social.youtubeComments(String(body.youtube), held ? { userId: ctx.user.id, token: held } : undefined)) };
+      } catch (error) {
+        throw new HttpError(502, (error as Error).message);
+      }
+    }
+    const recent = (channel: Channel) =>
+      db.all<PostRow>("SELECT * FROM posts WHERE user_id = ? AND channel = ? AND status = 'published' AND published_at > ? ORDER BY published_at DESC LIMIT 5", ctx.user.id, channel, Date.now() - 7 * 86_400_000);
+    const x = connection(ctx.user.id, "x");
+    const reddit = connection(ctx.user.id, "reddit");
+    if (!x && !reddit) throw new HttpError(409, "Connect X or Reddit on the Account page first");
+    let added = 0;
+    let checked = 0;
+    try {
+      if (x) {
+        const token = await liveToken(ctx.user.id, "x");
+        for (const post of recent("X").filter((p) => p.external_id)) {
+          added += addComments(ctx.user.id, "X", post.id, await social.xReplies(token, post.external_id!));
+          checked++;
+        }
+      }
+      // Reddit posts are made by hand, so the link given when marking them posted says where to look.
+      if (reddit) {
+        for (const post of recent("Reddit").filter((p) => p.url && redditPostId(p.url))) {
+          added += addComments(ctx.user.id, "Reddit", post.id, await social.redditComments(ctx.user.id, reddit, post.url!));
+          checked++;
+        }
+      }
+    } catch (error) {
+      throw new HttpError(502, (error as Error).message);
+    }
+    return { added, checked };
+  });
+  router.add("POST", "/api/comments/classify", async (ctx) => {
+    inboxOnly(ctx.user.id);
+    const fresh = db.all<{ id: string; body: string }>("SELECT id, body FROM comments WHERE user_id = ? AND category IS NULL LIMIT 40", ctx.user.id);
+    if (!fresh.length) return { sorted: 0 };
+    billing.spend(ctx.user.id, "ai");
+    try {
+      const run = latestProfile(ctx.user.id);
+      const items = await classify(deps.fastModel, run ? `${run.profile!.name}: ${run.profile!.oneLiner}` : "", run?.profile!.claims.map((c) => c.text) ?? [], fresh);
+      for (const item of items) db.run("UPDATE comments SET category = ?, reply = ? WHERE id = ? AND user_id = ?", item.category, item.reply.slice(0, 600), item.id, ctx.user.id);
+      return { sorted: items.length };
+    } catch (error) {
+      billing.refund(ctx.user.id, "ai");
+      throw new HttpError(502, `Sorting failed: ${(error as Error).message}`);
+    }
+  });
+  router.add("PATCH", "/api/comments/:id", async (ctx) => {
+    const comment = loadComment(ctx);
+    const body = await ctx.body();
+    const reply = typeof body.reply === "string" ? body.reply.slice(0, 1000) : comment.reply;
+    const status = ["open", "done"].includes(String(body.status)) ? String(body.status) : comment.reply_status;
+    db.run("UPDATE comments SET reply = ?, reply_status = ? WHERE id = ?", reply, status, comment.id);
+    return { ok: true };
+  });
+  router.add("POST", "/api/comments/:id/send", async (ctx) => {
+    const comment = loadComment(ctx);
+    if (comment.source !== "X" || comment.external_id.startsWith("paste:")) throw new HttpError(409, "Copy the reply and post it yourself");
+    if (!comment.reply?.trim() || postLength("X", comment.reply) > 280) throw new HttpError(400, "Write a reply of up to 280 characters");
+    if (comment.reply_status !== "open") throw new HttpError(409, "Already answered");
+    const token = await liveToken(ctx.user.id, "x");
+    billing.spend(ctx.user.id, "post");
+    db.run("UPDATE comments SET reply_status = 'sending' WHERE id = ?", comment.id);
+    try {
+      await social.publish("x", token, comment.reply, comment.external_id);
+      db.run("UPDATE comments SET reply_status = 'sent' WHERE id = ?", comment.id);
+    } catch (error) {
+      billing.refund(ctx.user.id, "post");
+      db.run("UPDATE comments SET reply_status = 'open' WHERE id = ?", comment.id);
+      throw new HttpError(502, (error as Error).message);
+    }
+    return { ok: true };
+  });
+  router.add("DELETE", "/api/comments/:id", (ctx) => {
+    db.run("DELETE FROM comments WHERE id = ?", loadComment(ctx).id);
+    return { deleted: true };
+  });
+
+  // ---- ideas ---------------------------------------------------------------
+  const ideas = (userId: string) =>
+    db.all<{ id: string; title: string; detail: string; kind: string; status: string; mentions: number }>(
+      `SELECT i.id, i.title, i.detail, i.kind, i.status, COUNT(c.id) AS mentions FROM ideas i LEFT JOIN comments c ON c.idea_id = i.id
+       WHERE i.user_id = ? GROUP BY i.id ORDER BY mentions DESC, i.created_at DESC`, userId);
+
+  router.add("GET", "/api/ideas", (ctx) => {
+    const repo = latestProfile(ctx.user.id)?.repo;
+    return ideas(ctx.user.id).map((idea) => ({
+      ...idea,
+      // A prefilled GitHub form: the developer reviews and submits it, so no token is needed.
+      issueUrl: repo
+        ? `https://github.com/${repo}/issues/new?${new URLSearchParams({ title: idea.title, body: `${idea.detail}\n\nAsked for ${idea.mentions} time(s).` })}`
+        : null,
+    }));
+  });
+  router.add("POST", "/api/ideas/group", async (ctx) => {
+    inboxOnly(ctx.user.id);
+    const comments = db.all<{ id: string; body: string; category: string }>("SELECT id, body, category FROM comments WHERE user_id = ? AND idea_id IS NULL AND category IN ('request','bug') LIMIT 60", ctx.user.id);
+    if (!comments.length) return { grouped: 0 };
+    billing.spend(ctx.user.id, "ai");
+    let grouped;
+    try {
+      grouped = await groupIdeas(deps.model, comments, ideas(ctx.user.id).map(({ id, title }) => ({ id, title })));
+    } catch (error) {
+      billing.refund(ctx.user.id, "ai");
+      throw new HttpError(502, `Grouping failed: ${(error as Error).message}`);
+    }
+    for (const idea of grouped) {
+      const id = idea.existingId || randomUUID();
+      if (!idea.existingId) db.run("INSERT INTO ideas (id, user_id, title, detail, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)", id, ctx.user.id, idea.title.slice(0, 120), idea.detail.slice(0, 1000), idea.kind, now());
+      for (const commentId of idea.commentIds) db.run("UPDATE comments SET idea_id = ? WHERE id = ? AND user_id = ?", id, commentId, ctx.user.id);
+    }
+    return { grouped: grouped.length };
+  });
+  router.add("PATCH", "/api/ideas/:id", async (ctx) => {
+    const { status } = await ctx.body();
+    if (!["open", "planned", "done"].includes(String(status))) throw new HttpError(400, "Unknown status");
+    db.run("UPDATE ideas SET status = ? WHERE id = ? AND user_id = ?", String(status), ctx.params.id, ctx.user.id);
+    return { ok: true };
+  });
+  router.add("DELETE", "/api/ideas/:id", (ctx) => {
+    if (db.run("DELETE FROM ideas WHERE id = ? AND user_id = ?", ctx.params.id, ctx.user.id)) {
+      db.run("UPDATE comments SET idea_id = NULL WHERE idea_id = ? AND user_id = ?", ctx.params.id, ctx.user.id);
+    }
+    return { deleted: true };
+  });
+
+  // ---- links and weekly plan ----------------------------------------------
+  const links = (userId: string) =>
+    db.all<{ code: string; url: string; label: string; signups: number; clicks: number; week: number }>(
+      `SELECT l.code, l.url, l.label, l.signups, COUNT(c.code) AS clicks, SUM(CASE WHEN c.at > ? THEN 1 ELSE 0 END) AS week
+       FROM links l LEFT JOIN clicks c ON c.code = l.code WHERE l.user_id = ? GROUP BY l.code ORDER BY l.created_at DESC`,
+      Date.now() - 7 * 86_400_000, userId,
+    );
+
+  router.add("GET", "/api/links", (ctx) => links(ctx.user.id).map((l) => ({ ...l, week: l.week ?? 0, short: `${config.publicUrl}/l/${l.code}` })));
+  router.add("POST", "/api/links", async (ctx) => {
+    const body = await ctx.body();
+    let url: string;
+    try {
+      url = parsePublicUrl(String(body.url ?? "")).href;
+    } catch (error) {
+      throw new HttpError(400, (error as Error).message);
+    }
+    // Only links to a product you analysed, so this cannot be used as an open redirector.
+    const hosts = new Set(userRuns(ctx.user.id).filter((r) => r.profile).map((r) => new URL(r.appUrl).hostname).concat("github.com"));
+    if (!hosts.has(new URL(url).hostname)) throw new HttpError(400, "Links can point to your analyzed app or to GitHub");
+    if (links(ctx.user.id).length >= 100) throw new HttpError(429, "Delete some old links first");
+    const code = randomBytes(5).toString("base64url");
+    db.run("INSERT INTO links (code, user_id, url, label, created_at) VALUES (?, ?, ?, ?, ?)", code, ctx.user.id, url, String(body.label ?? "link").trim().slice(0, 40) || "link", now());
+    return { code, short: `${config.publicUrl}/l/${code}` };
+  });
+  router.add("DELETE", "/api/links/:code", (ctx) => {
+    db.run("DELETE FROM links WHERE code = ? AND user_id = ?", ctx.params.code, ctx.user.id);
+    return { deleted: true };
+  });
+
+  const clickLimit = rateLimiter(30, 60_000);
+  const signupLimit = rateLimiter(3, 3600_000);
+  router.add("GET", "/l/:code", (ctx) => {
+    const link = db.get<{ url: string; code: string }>("SELECT url, code FROM links WHERE code = ?", ctx.params.code);
+    if (!link) throw new HttpError(404, "Unknown link");
+    try {
+      clickLimit(ctx.ip);
+      let referrer = "";
+      try {
+        referrer = new URL(String(ctx.req.headers.referer)).hostname;
+      } catch {}
+      db.run("INSERT INTO clicks (code, at, referrer) VALUES (?, ?, ?)", link.code, Date.now(), referrer);
+    } catch {} // the visitor is redirected even when the click is not counted
+    const target = new URL(link.url);
+    target.searchParams.set("ref", link.code);
+    ctx.redirect(target.href);
+  }, { open: true });
+  // A 1x1 image for the developer's thank-you page. It stores a count, nothing about the visitor.
+  router.add("GET", "/s.gif", (ctx) => {
+    const code = ctx.url.searchParams.get("ref") ?? "";
+    try {
+      signupLimit(`${ctx.ip}|${code}`);
+      db.run("UPDATE links SET signups = signups + 1 WHERE code = ?", code);
+    } catch {}
+    ctx.res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store", "cross-origin-resource-policy": "cross-origin" });
+    ctx.res.end(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"));
+  }, { open: true });
+
+  router.add("GET", "/api/plan", (ctx) => {
+    const row = db.get<{ data: string; created_at: string }>("SELECT data, created_at FROM plans WHERE user_id = ? ORDER BY created_at DESC LIMIT 1", ctx.user.id);
+    return row ? { ...JSON.parse(row.data), createdAt: row.created_at } : null;
+  });
+  router.add("POST", "/api/plan", async (ctx) => {
+    inboxOnly(ctx.user.id);
+    const run = latestProfile(ctx.user.id);
+    if (!run) throw new HttpError(409, "Analyze your product first");
+    const id = randomUUID();
+    begin(id, ctx.user.id);
+    try {
+      billing.spend(ctx.user.id, "ai");
+      const commits = await deps.fetchCommits(run.repo).catch(() => []);
+      const plan = await weeklyPlan(deps.model, {
+        product: `${run.profile!.name}: ${run.profile!.oneLiner}`,
+        appUrl: run.appUrl,
+        commits,
+        ideas: ideas(ctx.user.id).filter((i) => i.status !== "done").slice(0, 8).map(({ title, mentions, kind }) => ({ title, mentions, kind })),
+        links: links(ctx.user.id).slice(0, 8).map(({ label, clicks, week, signups, code }) => ({ label, url: `${config.publicUrl}/l/${code}`, clicks, clicksThisWeek: week ?? 0, signups })),
+        posts: db.all("SELECT channel, status, substr(body, 1, 140) AS text FROM posts WHERE user_id = ? ORDER BY created_at DESC LIMIT 8", ctx.user.id),
+      }).catch((error) => {
+        billing.refund(ctx.user.id, "ai");
+        throw new HttpError(502, `Planning failed: ${error.message}`);
+      });
+      db.run("INSERT INTO plans (id, user_id, data, created_at) VALUES (?, ?, ?, ?)", id, ctx.user.id, JSON.stringify(plan), now());
+      return { ...plan, createdAt: now() };
+    } finally {
+      active.delete(id);
+    }
+  });
+
+  // ---- account -------------------------------------------------------------
+  router.add("GET", "/api/config", (ctx) => ({
+    signedIn: Boolean(auth.currentUser(ctx.req)),
+    billing: Boolean(config.paddle),
+    paddle: billing.publicConfig(),
+    signIn: config.workos ? "workos" : "password",
+    invite: Boolean(config.inviteCode),
+    voice: Boolean(speak),
+    youtube: Boolean(config.youtubeKey) || social.via("youtube") === "composio",
+  }), { open: true });
+
+  router.add("GET", "/api/me", (ctx) => {
+    const plan = billing.planFor(ctx.user.id);
+    return {
+      user: ctx.user,
+      plan: plan.id,
+      inbox: plan.inbox,
+      usage: Object.fromEntries((["analysis", "video", "post", "ai"] as const).map((kind) => [kind, { used: billing.used(ctx.user.id, kind), limit: plan.limits[kind], period: plan.period }])),
+    };
+  });
+
+  router.add("GET", "/api/account/export", (ctx) => {
+    const data = {
+      user: ctx.user,
+      // Through the same filter as the screen, so an export cannot unlock a preview.
+      runs: userRuns(ctx.user.id).map((run) => present(ctx.user.id, run)),
+      posts: db.all("SELECT * FROM posts WHERE user_id = ?", ctx.user.id),
+      comments: db.all("SELECT * FROM comments WHERE user_id = ?", ctx.user.id),
+      ideas: ideas(ctx.user.id),
+      links: links(ctx.user.id),
+    };
+    ctx.res.writeHead(200, { "content-type": "application/json", "content-disposition": 'attachment; filename="my-launch-data.json"' });
+    ctx.res.end(JSON.stringify(data, null, 2));
+  });
+
+  router.add("DELETE", "/api/account", async (ctx) => {
+    if ([...active.values()].some((job) => job.userId === ctx.user.id)) throw new HttpError(409, "Wait for your current job to finish");
+    if (db.get("SELECT 1 FROM subscriptions WHERE user_id = ? AND status IN ('active','trialing','past_due')", ctx.user.id)) {
+      throw new HttpError(409, "Cancel your subscription first, from Manage billing");
+    }
+    const runs = db.all<{ id: string }>("SELECT id FROM runs WHERE user_id = ?", ctx.user.id);
+    const videos = db.all<{ id: string }>("SELECT id FROM videos WHERE user_id = ?", ctx.user.id);
+    db.run("DELETE FROM users WHERE id = ?", ctx.user.id); // every other row cascades
+    for (const run of runs) await rm(runDir(run.id), { recursive: true, force: true });
+    for (const video of videos) await rm(videoDir(video.id), { recursive: true, force: true });
+    ctx.res.setHeader("set-cookie", "sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+    return { deleted: true };
+  });
+
+  auth.routes(router);
+  billing.routes(router);
+
+  const server = createServer({ router, publicDir: PUBLIC, publicUrl: config.publicUrl, currentUser: auth.currentUser, paddle: Boolean(config.paddle) });
+  return { server, db, billing, publishDue, captions };
+}

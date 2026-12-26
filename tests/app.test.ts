@@ -440,6 +440,7 @@ test("a video is published only by its owner, private unless chosen otherwise", 
       if (fail) return Response.json({ successful: false, error: "quota exceeded" });
       if (tool === "INSTAGRAM_GET_USER_INFO") return Response.json({ successful: true, data: { id: "178", username: "maker" } });
       if (tool === "YOUTUBE_UPLOAD_VIDEO") return Response.json({ successful: true, data: { response_data: { id: "vid123" } } });
+      if (tool === "INSTAGRAM_GET_IG_MEDIA") return Response.json({ successful: true, data: { permalink: "https://www.instagram.com/reel/abc/" } });
       return Response.json({ successful: true, data: { id: "555" } });
     };
     try {
@@ -462,7 +463,8 @@ test("a video is published only by its owner, private unless chosen otherwise", 
       assert.equal((await a("POST", `/api/videos/${id}/publish`, { provider: "instagram", description: "Ship it #launch" })).status, 200);
       const reel = executed.find((e) => e.tool === "INSTAGRAM_POST_IG_USER_MEDIA")!;
       assert.equal(reel.args.caption, "Ship it %23launch");
-      assert.equal(executed.at(-1)!.args.creation_id, "555");
+      assert.equal(executed.find((e) => e.tool === "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH")!.args.creation_id, "555");
+      assert.ok((await a("GET", "/api/videos")).body[0].posts.some((p: any) => p.url === "https://www.instagram.com/reel/abc/"));
       assert.equal((await a("GET", "/api/videos")).body[0].posts.length, 2);
 
       // A refusal is reported and does not use up the allowance.
@@ -557,4 +559,36 @@ test("someone who bought a kit is shown the video that comes with it", () =>
     app.db.run("INSERT INTO purchases (transaction_id, user_id, repo, created_at) VALUES ('t1', ?, ?, ?)", me.user.id, run.repo, new Date().toISOString());
     assert.equal((await a("GET", "/api/me")).body.usage.video.limit, 1);
     assert.equal((await a("POST", "/api/videos", { runId: run.id })).status, 202);
+  }));
+
+test("Instagram comments come into the inbox, without the account's own", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (_app, user) => {
+    const a = await user("one@example.com");
+    let owner = "";
+    composioReply = (url, body) => {
+      if (url.includes("/auth_configs?")) return Response.json({ items: [{ id: "ac_i", status: "ENABLED", toolkit: { slug: "instagram" } }] });
+      if (url.endsWith("/connected_accounts/link")) {
+        owner = body.user_id;
+        return Response.json({ redirect_url: "https://connect.composio.dev/link/x" }, { status: 201 });
+      }
+      if (url.endsWith("/connected_accounts/ca_i")) return Response.json({ id: "ca_i", toolkit: { slug: "instagram" }, user_id: owner, status: "ACTIVE" });
+      if (url.endsWith("/INSTAGRAM_GET_USER_INFO")) return Response.json({ successful: true, data: { id: "178", username: "maker" } });
+      if (url.endsWith("/INSTAGRAM_GET_IG_USER_MEDIA")) return Response.json({ successful: true, data: { data: [{ id: "900" }] } });
+      if (url.endsWith("/INSTAGRAM_GET_IG_MEDIA_COMMENTS")) {
+        assert.equal(body.arguments.ig_media_id, "900");
+        return Response.json({ successful: true, data: { data: [{ id: "1", text: "Looks great", username: "fan" }, { id: "2", text: "Thanks!", username: "maker" }] } });
+      }
+      return new Response("{}", { status: 404 });
+    };
+    try {
+      await a("GET", "/connect/instagram");
+      await a("GET", "/connect/composio/callback?connected_account_id=ca_i");
+      assert.deepEqual((await a("POST", "/api/comments/sync", {})).body, { added: 1, checked: 1 });
+      assert.deepEqual((await a("POST", "/api/comments/sync", {})).body, { added: 0, checked: 1 });
+      const [comment] = (await a("GET", "/api/comments")).body;
+      assert.equal(comment.source, "Instagram");
+      assert.equal(comment.author, "@fan");
+    } finally {
+      composioReply = undefined;
+    }
   }));

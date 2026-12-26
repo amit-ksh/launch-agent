@@ -191,7 +191,10 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     const published = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH", { ig_user_id: me, creation_id: String(container.id), max_wait_seconds: 180 }, 240_000);
     const id = String(published.id ?? "");
     if (!id) throw new Error("Instagram did not confirm the post. Check your profile before trying again");
-    return { id, url: "https://www.instagram.com/" };
+    // The link to the post itself. It is already published, so a failed lookup only means a plainer link.
+    const media = await via.execute(userId, account, "INSTAGRAM_GET_IG_MEDIA", { ig_media_id: id, fields: "permalink" }).catch(() => ({}) as any);
+    const url = String(media.permalink ?? "");
+    return { id, url: url.startsWith("https://www.instagram.com/") ? url : "https://www.instagram.com/" };
   }
 
   /** The connection to keep once Composio says the account is signed in */
@@ -287,7 +290,23 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     return found.slice(0, 100);
   }
 
-  return { via, authorize, exchange, fresh, publish, publishVideo, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
+  /** Comments on the account's latest posts, leaving out its own */
+  async function instagramComments(userId: string, token: Token) {
+    const via = composioFor(token);
+    const media = await via.execute(userId, token.composio!, "INSTAGRAM_GET_IG_USER_MEDIA", { ig_user_id: token.accountId ?? "me", limit: 5, fields: "id" });
+    const own = token.label.replace(/^@/, "");
+    const found: { externalId: string; author: string; body: string }[] = [];
+    for (const post of (media.data ?? []).slice(0, 5)) {
+      const list = await via.execute(userId, token.composio!, "INSTAGRAM_GET_IG_MEDIA_COMMENTS", { ig_media_id: String(post.id), limit: 50, fields: "id,text,username,from" });
+      for (const comment of list.data ?? []) {
+        const name = String(comment.username ?? comment.from?.username ?? "");
+        if (comment.text && name !== own) found.push({ externalId: String(comment.id), author: name ? `@${name}` : "", body: String(comment.text) });
+      }
+    }
+    return { posts: (media.data ?? []).slice(0, 5).length, comments: found };
+  }
+
+  return { via, authorize, exchange, fresh, publish, publishVideo, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
 }
 
 export type Social = ReturnType<typeof createSocial>;

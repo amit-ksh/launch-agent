@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAuth } from "./auth.ts";
@@ -9,8 +9,8 @@ import { Db, now } from "./db.ts";
 import { createServer, HttpError, rateLimiter, Router, sendFile, type Ctx } from "./http.ts";
 import { parsePublicUrl } from "./net/guard.ts";
 import { analyze, writeKit, type Deps } from "./pipeline.ts";
-import { composioUser } from "./composio.ts";
-import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PROVIDERS, redditPostId, type Channel, type Provider, type Token } from "./social.ts";
+import { composioUser, type ComposioApp } from "./composio.ts";
+import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PRIVACY, PROVIDERS, redditPostId, type Channel, type Provider, type Token } from "./social.ts";
 import { parseRepo } from "./sources/github.ts";
 import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
 import type { Kit, Model, Run } from "./types.ts";
@@ -210,13 +210,49 @@ export function createApp(config: Config, deps: AppDeps) {
     return row;
   };
 
-  router.add("GET", "/api/videos", (ctx) =>
-    db.all<VideoRow>("SELECT * FROM videos WHERE user_id = ? ORDER BY created_at DESC", ctx.user.id).map((v) => ({
+  const videoPosts = (userId: string) => db.all<{ video_id: string; provider: string; url: string; created_at: string }>("SELECT video_id, provider, url, created_at FROM video_posts WHERE user_id = ? ORDER BY created_at DESC", userId);
+  router.add("GET", "/api/videos", (ctx) => {
+    const sent = videoPosts(ctx.user.id);
+    return db.all<VideoRow>("SELECT * FROM videos WHERE user_id = ? ORDER BY created_at DESC", ctx.user.id).map((v) => ({
       ...v,
+      posts: sent.filter((p) => p.video_id === v.id),
       status: v.status === "rendering" && !active.has(v.id) ? "failed" : v.status,
       error: v.status === "rendering" && !active.has(v.id) ? "Interrupted. Make it again." : v.error,
-    })),
-  );
+    }));
+  });
+
+  const sending = new Set<string>();
+  router.add("POST", "/api/videos/:id/publish", async (ctx) => {
+    const video = loadVideo(ctx);
+    if (video.status !== "ready") throw new HttpError(409, "The video is not ready yet");
+    const body = await ctx.body();
+    const provider = body.provider === "youtube" || body.provider === "instagram" ? body.provider : undefined;
+    if (!provider) throw new HttpError(400, "Pick YouTube or Instagram");
+    const held = connection(ctx.user.id, provider);
+    if (!held) throw new HttpError(409, "Connect the account first");
+    const title = String(body.title ?? "").trim().slice(0, 100);
+    if (provider === "youtube" && !title) throw new HttpError(400, "Give the video a title");
+    const description = String(body.description ?? "").trim().slice(0, provider === "youtube" ? 5000 : 2200);
+    // Private unless a wider audience was chosen
+    const privacy = PRIVACY.find((p) => p === body.privacy) ?? "private";
+    const key = `${video.id}:${provider}`;
+    if (sending.has(key)) throw new HttpError(409, "Already publishing this video");
+    sending.add(key);
+    try {
+      billing.spend(ctx.user.id, "post");
+      try {
+        const data = await readFile(path.join(videoDir(video.id), "video.mp4"));
+        const sent = await social.publishVideo(ctx.user.id, provider, held, { title, description, privacy, data });
+        db.run("INSERT INTO video_posts (video_id, user_id, provider, url, created_at) VALUES (?, ?, ?, ?, ?)", video.id, ctx.user.id, provider, sent.url, now());
+        return { url: sent.url };
+      } catch (error) {
+        billing.refund(ctx.user.id, "post");
+        throw new HttpError(502, (error as Error).message);
+      }
+    } finally {
+      sending.delete(key);
+    }
+  });
 
   router.add("POST", "/api/videos", async (ctx) => {
     const body = await ctx.body();
@@ -338,7 +374,7 @@ export function createApp(config: Config, deps: AppDeps) {
     if (!way) throw new HttpError(404, "Not set up on this server");
     if (way === "composio") {
       try {
-        return ctx.redirect(await social.composio!.link(ctx.user.id, provider as "linkedin" | "reddit" | "youtube", `${config.publicUrl}/connect/composio/callback`));
+        return ctx.redirect(await social.composio!.link(ctx.user.id, provider as ComposioApp, `${config.publicUrl}/connect/composio/callback`));
       } catch (error) {
         console.error((error as Error).message);
         return ctx.redirect(connectFailed);
@@ -546,7 +582,8 @@ export function createApp(config: Config, deps: AppDeps) {
       db.all<PostRow>("SELECT * FROM posts WHERE user_id = ? AND channel = ? AND status = 'published' AND published_at > ? ORDER BY published_at DESC LIMIT 5", ctx.user.id, channel, Date.now() - 7 * 86_400_000);
     const x = connection(ctx.user.id, "x");
     const reddit = connection(ctx.user.id, "reddit");
-    if (!x && !reddit) throw new HttpError(409, "Connect X or Reddit on the Account page first");
+    const youtube = connection(ctx.user.id, "youtube");
+    if (!x && !reddit && !youtube) throw new HttpError(409, "Connect X, Reddit or YouTube on the Account page first");
     let added = 0;
     let checked = 0;
     try {
@@ -561,6 +598,13 @@ export function createApp(config: Config, deps: AppDeps) {
       if (reddit) {
         for (const post of recent("Reddit").filter((p) => p.url && redditPostId(p.url))) {
           added += addComments(ctx.user.id, "Reddit", post.id, await social.redditComments(ctx.user.id, reddit, post.url!));
+          checked++;
+        }
+      }
+      // Videos published from here are checked without pasting their links.
+      if (youtube) {
+        for (const sent of videoPosts(ctx.user.id).filter((p) => p.provider === "youtube").slice(0, 5)) {
+          added += addComments(ctx.user.id, "YouTube", null, await social.youtubeComments(sent.url, { userId: ctx.user.id, token: youtube }));
           checked++;
         }
       }
@@ -779,6 +823,7 @@ export function createApp(config: Config, deps: AppDeps) {
       // Through the same filter as the screen, so an export cannot unlock a preview.
       runs: userRuns(ctx.user.id).map((run) => present(ctx.user.id, run)),
       posts: db.all("SELECT * FROM posts WHERE user_id = ?", ctx.user.id),
+      videoPosts: videoPosts(ctx.user.id),
       comments: db.all("SELECT * FROM comments WHERE user_id = ?", ctx.user.id),
       ideas: ideas(ctx.user.id),
       links: links(ctx.user.id),

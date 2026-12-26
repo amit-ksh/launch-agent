@@ -1,7 +1,8 @@
-import { api, ask, button, chip, el, empty, field, head, link, sticker } from "./core.js";
+import { api, ask, button, chip, el, empty, external, field, head, link, sticker, toast } from "./core.js";
 
 export async function videos(ctx) {
-  const [list, runs] = await Promise.all([api("/api/videos"), api("/api/runs")]);
+  const [list, runs, connections] = await Promise.all([api("/api/videos"), api("/api/runs"), api("/api/connections")]);
+  const connected = (provider) => connections.some((c) => c.provider === provider && c.label);
   const usable = runs.filter((r) => r.status === "ready" || r.status === "done");
   if (list.some((v) => v.status === "rendering")) ctx.later(ctx.reload, 2000);
 
@@ -32,6 +33,27 @@ export async function videos(ctx) {
       await api(base, { method: "DELETE" });
       ctx.reload();
     }, "btn ghost small");
+    const share = (provider, name, fields, text) => button(`Publish to ${name}`, async () => {
+      const answer = await ask({ title: `Publish to ${name}?`, text, fields, yes: "Publish" });
+      if (!answer) return;
+      toast("Uploading. This can take a minute or two");
+      await api(`${base}/publish`, { method: "POST", body: { provider, ...answer } });
+      toast(`Published to ${name}`);
+      ctx.reload();
+    }, "btn tang small");
+    const about = [run?.name, run?.appUrl].filter(Boolean).join("\n");
+    const publishers = [
+      connected("youtube")
+        ? share("youtube", "YouTube", [
+            { name: "title", label: "Title", required: true, maxLength: 100, value: run?.name ? `${run.name}: a short demo` : "" },
+            { name: "description", label: "Description", maxLength: 5000, value: run?.appUrl ?? "" },
+            { name: "privacy", label: "Who can watch", value: "private", options: [["private", "Only me"], ["unlisted", "Anyone with the link"], ["public", "Everyone"]] },
+          ], "YouTube may keep uploads private until it has checked the connecting app.")
+        : null,
+      connected("instagram")
+        ? share("instagram", "Instagram", [{ name: "description", label: "Caption", maxLength: 2200, value: about }], "It is posted as a public Reel. Instagram needs a professional account.")
+        : null,
+    ];
     return el("article", { className: "card stack" },
       el("div", { className: "row between" }, el("h3", { textContent: run?.name ?? "Video" }), chip(video.format === "tall" ? "Vertical" : "Landscape", "sky")),
       video.status === "ready" ? el("video", { src: `${base}/video.mp4`, controls: true, preload: "metadata", playsInline: true }) : null,
@@ -39,7 +61,9 @@ export async function videos(ctx) {
       video.status === "failed" ? el("p", { className: "bad", textContent: video.error ?? "That did not work" }) : null,
       el("div", { className: "row" },
         video.status === "ready" ? [link("Download", `${base}/video.mp4?download`, "btn small"), link("Captions", `${base}/captions.srt`, "btn ghost small")] : null,
-        video.status === "rendering" ? null : remove));
+        video.status === "ready" ? publishers : null,
+        video.status === "rendering" ? null : remove),
+      video.posts?.length ? el("div", { className: "row" }, video.posts.map((p) => external(`Open ${p.provider === "youtube" ? "YouTube" : "Instagram"}`, p.url, "btn ghost small"))) : null);
   });
 
   return [head("Videos", "A demo video without recording your screen."), form, cards.length ? el("div", { className: "grid" }, cards) : null];

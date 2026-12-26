@@ -45,7 +45,8 @@ const APPS = {
   x: ["X", "Publishes posts and reads replies"],
   linkedin: ["LinkedIn", "Publishes posts"],
   reddit: ["Reddit", "Publishes posts and reads comments"],
-  youtube: ["YouTube", "Reads comments on your videos"],
+  youtube: ["YouTube", "Publishes demo videos and reads comments"],
+  instagram: ["Instagram", "Publishes demo videos (professional accounts)"],
 };
 
 let paddleReady;

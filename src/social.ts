@@ -1,14 +1,16 @@
 // Publishing and reading replies. Without app credentials a channel is "manual":
 // the UI opens the site's own compose box and the user posts it.
-// X uses our own developer app. LinkedIn, Reddit and YouTube can go through Composio.
+// X uses our own developer app. LinkedIn, Reddit, YouTube and Instagram can go through Composio.
 import { createHash, randomBytes } from "node:crypto";
 import { createComposio } from "./composio.ts";
 import type { Config } from "./config.ts";
 
 export const CHANNELS = ["X", "LinkedIn", "Reddit", "Indie Hackers"] as const;
 export type Channel = (typeof CHANNELS)[number];
-export type Provider = "x" | "linkedin" | "reddit" | "youtube";
-export const PROVIDERS: Provider[] = ["x", "linkedin", "reddit", "youtube"];
+export type Provider = "x" | "linkedin" | "reddit" | "youtube" | "instagram";
+export const PROVIDERS: Provider[] = ["x", "linkedin", "reddit", "youtube", "instagram"];
+export type VideoProvider = "youtube" | "instagram";
+export const PRIVACY = ["private", "unlisted", "public"] as const;
 
 export const LIMITS: Record<Channel, number> = { X: 280, LinkedIn: 3000, Reddit: 10_000, "Indie Hackers": 10_000 };
 
@@ -166,12 +168,42 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     return { id, url };
   }
 
+  /** Sends a finished video. Only ever called from the publish button. */
+  async function publishVideo(userId: string, provider: VideoProvider, token: Token, video: { title: string; description: string; privacy: string; data: Buffer }): Promise<{ id: string; url: string }> {
+    const via = composioFor(token);
+    const account = token.composio!;
+    if (provider === "youtube") {
+      const file = await via.upload("youtube", "YOUTUBE_UPLOAD_VIDEO", "launch-demo.mp4", "video/mp4", video.data);
+      const data = await via.execute(userId, account, "YOUTUBE_UPLOAD_VIDEO", {
+        title: video.title, description: video.description, tags: [], categoryId: "28", privacyStatus: video.privacy, videoFilePath: file,
+      }, 300_000);
+      const id = String(data.response_data?.id ?? data.video?.id ?? data.id ?? "");
+      if (!id) throw new Error("YouTube did not confirm the upload. Check your channel before trying again");
+      return { id, url: `https://youtu.be/${id}` };
+    }
+    const me = token.accountId ?? String((await via.execute(userId, account, "INSTAGRAM_GET_USER_INFO", { ig_user_id: "me" })).id ?? "");
+    if (!me) throw new Error("Instagram did not say who you are. It needs a professional account");
+    const file = await via.upload("instagram", "INSTAGRAM_POST_IG_USER_MEDIA", "launch-demo.mp4", "video/mp4", video.data);
+    // Composio asks for "#" to be written as %23 in captions.
+    const container = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA", {
+      ig_user_id: me, media_type: "REELS", video_file: file, caption: video.description.replace(/#/g, "%23"), share_to_feed: true,
+    }, 120_000);
+    const published = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH", { ig_user_id: me, creation_id: String(container.id), max_wait_seconds: 180 }, 240_000);
+    const id = String(published.id ?? "");
+    if (!id) throw new Error("Instagram did not confirm the post. Check your profile before trying again");
+    return { id, url: "https://www.instagram.com/" };
+  }
+
   /** The connection to keep once Composio says the account is signed in */
   async function composioToken(userId: string, provider: Provider, accountId: string): Promise<Token> {
     const token: Token = { accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: accountId, label: "Connected" };
     if (provider === "reddit") {
       const name = await redditName(accountId).catch(() => undefined);
       return name ? { ...token, accountId: name, label: `u/${name}` } : token;
+    }
+    if (provider === "instagram") {
+      const me = await composio!.execute(userId, accountId, "INSTAGRAM_GET_USER_INFO", { ig_user_id: "me" }).catch(() => ({}) as any);
+      return me.id ? { ...token, accountId: String(me.id), label: me.username ? `@${me.username}` : "Connected" } : token;
     }
     if (provider !== "linkedin") return token;
     // The name is only for show, and publishing looks the id up again if this failed.
@@ -255,7 +287,7 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     return found.slice(0, 100);
   }
 
-  return { via, authorize, exchange, fresh, publish, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
+  return { via, authorize, exchange, fresh, publish, publishVideo, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
 }
 
 export type Social = ReturnType<typeof createSocial>;

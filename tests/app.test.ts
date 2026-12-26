@@ -48,7 +48,7 @@ let composioReply: ((url: string, body: any) => Response) | undefined;
 const fetchImpl = (async (input: any, init?: any) => {
   const url = String(input);
   sent.push({ url, body: String(init?.body ?? "") });
-  if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, init?.body ? JSON.parse(String(init.body)) : undefined);
+  if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, typeof init?.body === "string" ? JSON.parse(init.body) : init?.body);
   if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "tok", refresh_token: "ref", expires_in: 7200 });
   if (url.endsWith("/users/me")) return Response.json({ data: { id: "42", username: "dev" } });
   if (url.endsWith("/2/tweets")) return Response.json({ data: { id: "900" } }, { status: 201 });
@@ -410,4 +410,69 @@ test("the configured public address is accepted when a proxy changes the Host he
     const signup = (origin: string) => anon("POST", "/api/auth/signup", { email: "p@example.com", password: "long-password-1" }, { origin });
     assert.equal((await signup("https://evil.example")).status, 403);
     assert.equal((await signup("https://app.example")).status, 200);
+  }));
+
+test("a video is published only by its owner, private unless chosen otherwise", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (_app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    const owners: Record<string, string> = {};
+    const executed: { tool: string; args: any }[] = [];
+    let uploaded = 0;
+    let fail = false;
+    composioReply = (url, body) => {
+      if (url.includes("/auth_configs?")) return Response.json({ items: [{ id: `ac_${new URL(url).searchParams.get("toolkit_slug")}`, status: "ENABLED", toolkit: { slug: new URL(url).searchParams.get("toolkit_slug") } }] });
+      if (url.endsWith("/connected_accounts/link")) {
+        const app = body.auth_config_id.slice(3);
+        owners[app] = body.user_id;
+        return Response.json({ redirect_url: "https://connect.composio.dev/link/x", connected_account_id: `ca_${app}` }, { status: 201 });
+      }
+      const account = url.match(/connected_accounts\/ca_(\w+)$/)?.[1];
+      if (account) return Response.json({ id: `ca_${account}`, toolkit: { slug: account }, user_id: owners[account], status: "ACTIVE" });
+      if (url.endsWith("/files/upload/request")) return Response.json({ key: "files/demo.mp4", new_presigned_url: "https://backend.composio.dev/upload-slot" });
+      if (url.endsWith("/upload-slot")) {
+        uploaded = body.length;
+        return new Response("", { status: 200 });
+      }
+      const tool = url.match(/tools\/execute\/(\w+)$/)?.[1];
+      if (!tool) return new Response("{}", { status: 404 });
+      executed.push({ tool, args: body.arguments });
+      if (fail) return Response.json({ successful: false, error: "quota exceeded" });
+      if (tool === "INSTAGRAM_GET_USER_INFO") return Response.json({ successful: true, data: { id: "178", username: "maker" } });
+      if (tool === "YOUTUBE_UPLOAD_VIDEO") return Response.json({ successful: true, data: { response_data: { id: "vid123" } } });
+      return Response.json({ successful: true, data: { id: "555" } });
+    };
+    try {
+      for (const app of ["youtube", "instagram"]) {
+        await a("GET", `/connect/${app}`);
+        await a("GET", `/connect/composio/callback?connected_account_id=ca_${app}`);
+      }
+      const run = await analysed(a);
+      const { id } = (await a("POST", "/api/videos", { runId: run.id, format: "tall" })).body;
+      await until(a, "/api/videos", (list) => list.some((v: any) => v.id === id && v.status === "ready"));
+
+      assert.equal((await b("POST", `/api/videos/${id}/publish`, { provider: "youtube", title: "Mine" })).status, 404);
+      const sent = await a("POST", `/api/videos/${id}/publish`, { provider: "youtube", title: "Demo", privacy: "everyone-please" });
+      assert.equal(sent.body.url, "https://youtu.be/vid123");
+      assert.equal(uploaded, 3);
+      const upload = executed.find((e) => e.tool === "YOUTUBE_UPLOAD_VIDEO")!;
+      assert.equal(upload.args.privacyStatus, "private");
+      assert.equal(upload.args.videoFilePath.s3key, "files/demo.mp4");
+
+      assert.equal((await a("POST", `/api/videos/${id}/publish`, { provider: "instagram", description: "Ship it #launch" })).status, 200);
+      const reel = executed.find((e) => e.tool === "INSTAGRAM_POST_IG_USER_MEDIA")!;
+      assert.equal(reel.args.caption, "Ship it %23launch");
+      assert.equal(executed.at(-1)!.args.creation_id, "555");
+      assert.equal((await a("GET", "/api/videos")).body[0].posts.length, 2);
+
+      // A refusal is reported and does not use up the allowance.
+      const before = (await a("GET", "/api/me")).body.usage.post.used;
+      fail = true;
+      const refused = await a("POST", `/api/videos/${id}/publish`, { provider: "youtube", title: "Again" });
+      assert.equal(refused.status, 502);
+      assert.match(refused.body.error, /quota exceeded/);
+      assert.equal((await a("GET", "/api/me")).body.usage.post.used, before);
+    } finally {
+      composioReply = undefined;
+    }
   }));

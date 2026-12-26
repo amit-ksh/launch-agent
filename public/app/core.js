@@ -1,0 +1,155 @@
+// Shared helpers. All user, repo and model text is set with textContent, never as HTML.
+export const $ = (selector, root = document) => root.querySelector(selector);
+
+export function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("data-") || key.startsWith("aria-") || key === "role" || key === "for") node.setAttribute(key, value);
+    else node[key] = value;
+  }
+  node.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  return node;
+}
+
+export function sticker(name, className = "sticker") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", className);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `/stickers.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+export function icon(name, className = "ic") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", className);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+// One icon per action, so a button reads the same on every screen.
+const ICONS = {
+  "Copy": "copy", "Copy reply": "copy", "Copy snippet": "copy", "Delete": "trash", "Delete account": "trash", "Edit": "edit", "Save": "check", "Save draft": "plus", "Save as draft": "plus",
+  "Approve": "check", "Approve for later": "clock", "Change time": "clock", "Publish now": "send", "Publish to Reddit": "send", "Mark as posted": "check", "Mark done": "check",
+  "Plan my week": "spark", "Plan again": "refresh", "Add comments": "plus", "Fetch replies": "refresh", "Fetch from YouTube": "video", "Sort and draft replies": "spark", "Turn into ideas": "bulb",
+  "Create link": "link", "Send reply": "reply", "Connect": "link", "Disconnect": "logout", "Sign out": "logout", "Download my data": "download", "Manage billing": "card",
+  "Start": "arrow", "See plans": "arrow", "All analyses": "left", "View post": "external", "Start with your repo": "rocket",
+  "Copy fix": "copy", "Check claims": "check", "Send to Posts": "send", "Download all": "download", "Download": "download", "Captions": "download", "Make a video": "video", "Make video": "video",
+  "GitHub issue": "external", "Remove": "trash", "Go to inbox": "inbox", "Unlock the kit": "arrow", "Buy kit": "card", "Choose Pro": "card", "Choose Studio": "card",
+};
+export const withIcon = (node, label) => {
+  const name = ICONS[label] ?? (label.startsWith("Open ") ? "external" : undefined);
+  if (name) node.prepend(icon(name));
+  return node;
+};
+
+export function toast(message, bad = false) {
+  const node = el("div", { className: `toast-item${bad ? " bad" : ""}` }, icon(bad ? "alert" : "check"), el("span", { textContent: message }));
+  $("#toasts").append(node);
+  setTimeout(() => {
+    node.classList.add("leaving");
+    setTimeout(() => node.remove(), 250);
+  }, bad ? 7000 : 3500);
+}
+
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Counts up to a number the first time a screen is shown */
+export function countUp(node, value, animate) {
+  node.textContent = value;
+  if (!animate || calm() || !value) return node;
+  const start = performance.now();
+  const step = (time) => {
+    const done = Math.min(1, Math.max(0, (time - start) / 700));
+    node.textContent = Math.round(value * (1 - (1 - done) ** 3));
+    if (done < 1) requestAnimationFrame(step);
+  };
+  node.textContent = 0;
+  requestAnimationFrame(step);
+  return node;
+}
+
+export async function api(path, { method = "GET", body } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: method === "GET" ? {} : { "content-type": "application/json" },
+    body: method === "GET" || method === "DELETE" ? undefined : JSON.stringify(body ?? {}),
+  });
+  if (res.status === 401) {
+    location.href = "/login";
+    return new Promise(() => {});
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error ?? `Error ${res.status}`), { status: res.status });
+  return data;
+}
+
+/** A button that shows it is working, and reports failures */
+export function button(label, task, className = "btn") {
+  const node = withIcon(el("button", { type: "button", className, textContent: label }), label);
+  // aria-disabled rather than disabled: a disabled button drops keyboard focus
+  node.onclick = async () => {
+    if (node.hasAttribute("aria-busy")) return;
+    node.setAttribute("aria-busy", "true");
+    node.setAttribute("aria-disabled", "true");
+    try {
+      await task(node);
+    } catch (error) {
+      toast(error.message, true);
+      if (error.status === 402) toast("See Account for plans");
+    } finally {
+      node.removeAttribute("aria-busy");
+      node.removeAttribute("aria-disabled");
+    }
+  };
+  return node;
+}
+
+export const field = (label, control) => el("label", { className: "field" }, label, control);
+
+/** Resolves to the field values, or null if cancelled */
+export function ask({ title, text = "", fields = [], yes = "OK" }) {
+  const dialog = $("#dialog");
+  $("#dialogTitle").textContent = title;
+  $("#dialogText").textContent = text;
+  $("#dialogText").hidden = !text;
+  const inputs = fields.map(({ name, label, ...props }) => ({ name, label, input: el("input", { name, ...props }) }));
+  $("#dialogFields").replaceChildren(...inputs.map((f) => field(f.label, f.input)));
+  $("#dialogYes").textContent = yes;
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes" ? Object.fromEntries(inputs.map((f) => [f.name, f.input.value])) : null), { once: true });
+  });
+}
+
+export async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied");
+  } catch {
+    toast("Could not copy. Select the text and copy it yourself", true);
+  }
+}
+
+export const head = (title, text, ...actions) =>
+  el("header", { className: "head" }, el("div", {}, el("h1", { textContent: title }), text ? el("p", { textContent: text }) : null), el("div", { className: "row" }, ...actions));
+
+export const empty = (art, title, text, ...actions) =>
+  el("div", { className: "empty" }, sticker(art), el("h2", { textContent: title }), el("p", { textContent: text }), el("div", { className: "row" }, ...actions));
+
+export const link = (text, href, className = "btn ghost") => withIcon(el("a", { className, textContent: text, href }), text);
+export const external = (text, href, className = "btn ghost") => withIcon(el("a", { className, textContent: text, href, target: "_blank", rel: "noopener noreferrer" }), text);
+export const chip = (text, tone = "") => el("span", { className: `chip ${tone}`, textContent: text });
+
+export function tabs(options, current, onPick) {
+  return el("div", { className: "tabs" }, options.map(([value, label]) =>
+    el("button", { type: "button", textContent: label, "aria-pressed": String(value === current), onclick: () => onPick(value) })));
+}
+
+export const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

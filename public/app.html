@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Launch agent</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <aside class="side">
+    <a class="brand" href="#/home"><svg aria-hidden="true"><use href="/stickers.svg#mark"/></svg><span>launch agent</span></a>
+    <nav aria-label="Main">
+      <span class="nav-pill" aria-hidden="true"></span>
+      <a href="#/home" data-nav="home"><svg class="ic" aria-hidden="true"><use href="/icons.svg#home"/></svg>Home</a>
+      <a href="#/launch" data-nav="launch"><svg class="ic" aria-hidden="true"><use href="/icons.svg#rocket"/></svg>Launch</a>
+      <a href="#/videos" data-nav="videos"><svg class="ic" aria-hidden="true"><use href="/icons.svg#video"/></svg>Videos</a>
+      <a href="#/posts" data-nav="posts"><svg class="ic" aria-hidden="true"><use href="/icons.svg#send"/></svg>Posts</a>
+      <a href="#/inbox" data-nav="inbox"><svg class="ic" aria-hidden="true"><use href="/icons.svg#inbox"/></svg>Inbox</a>
+      <a href="#/ideas" data-nav="ideas"><svg class="ic" aria-hidden="true"><use href="/icons.svg#bulb"/></svg>Ideas</a>
+      <a href="#/links" data-nav="links"><svg class="ic" aria-hidden="true"><use href="/icons.svg#link"/></svg>Links</a>
+      <a href="#/account" data-nav="account"><svg class="ic" aria-hidden="true"><use href="/icons.svg#user"/></svg>Account</a>
+    </nav>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+  <main id="view" tabindex="-1"></main>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <dialog id="dialog">
+    <form method="dialog">
+      <h3 id="dialogTitle"></h3>
+      <p id="dialogText"></p>
+      <div id="dialogFields"></div>
+      <menu><button class="btn ghost" value="no" formnovalidate>Cancel</button><button class="btn tang" value="yes" id="dialogYes">OK</button></menu>
+    </form>
+  </dialog>
+  <script src="/app/main.js" type="module"></script>
+</body>
+</html>

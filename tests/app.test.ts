@@ -44,11 +44,11 @@ const model = (async ({ schema, prompt }: { schema: any; prompt: string }) => {
 }) as Model;
 
 const sent: { url: string; body: string }[] = [];
-let composioReply: ((url: string, body: any) => Response) | undefined;
+let composioReply: ((url: string, body: any, method: string) => Response) | undefined;
 const fetchImpl = (async (input: any, init?: any) => {
   const url = String(input);
   sent.push({ url, body: String(init?.body ?? "") });
-  if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, typeof init?.body === "string" ? JSON.parse(init.body) : init?.body);
+  if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, typeof init?.body === "string" ? JSON.parse(init.body) : init?.body, String(init?.method ?? "GET"));
   if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "tok", refresh_token: "ref", expires_in: 7200 });
   if (url.endsWith("/users/me")) return Response.json({ data: { id: "42", username: "dev" } });
   if (url.endsWith("/2/tweets")) return Response.json({ data: { id: "900" } }, { status: 201 });
@@ -475,4 +475,39 @@ test("a video is published only by its owner, private unless chosen otherwise", 
     } finally {
       composioReply = undefined;
     }
+  }));
+
+test("reconnecting or deleting an account removes the sign-ins Composio holds", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (_app, user) => {
+    const a = await user("one@example.com");
+    let owner = "";
+    const removed: string[] = [];
+    composioReply = (url, body, method) => {
+      if (url.includes("/auth_configs?")) return Response.json({ items: [{ id: "ac_y", status: "ENABLED", toolkit: { slug: "youtube" } }] });
+      if (url.endsWith("/connected_accounts/link")) {
+        owner = body.user_id;
+        return Response.json({ redirect_url: "https://connect.composio.dev/link/x" }, { status: 201 });
+      }
+      const id = url.match(/connected_accounts\/(ca_\d)$/)?.[1];
+      if (!id) return new Response("{}", { status: 404 });
+      if (method === "DELETE") removed.push(id);
+      return Response.json({ id, toolkit: { slug: "youtube" }, user_id: owner, status: "ACTIVE" });
+    };
+    try {
+      for (const next of [1, 2]) {
+        await a("GET", "/connect/youtube");
+        await a("GET", `/connect/composio/callback?connected_account_id=ca_${next}`);
+      }
+      assert.deepEqual(removed, ["ca_1"]);
+      assert.equal((await a("DELETE", "/api/account")).status, 200);
+      assert.deepEqual(removed, ["ca_1", "ca_2"]);
+    } finally {
+      composioReply = undefined;
+    }
+  }));
+
+test("an origin that is not a web address is refused, not an error", () =>
+  withApp({}, async (_app, user) => {
+    const anon = await user();
+    assert.equal((await anon("POST", "/api/auth/signup", { email: "n@example.com", password: "long-password-1" }, { origin: "null" })).status, 403);
   }));

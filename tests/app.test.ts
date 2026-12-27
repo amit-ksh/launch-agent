@@ -217,7 +217,7 @@ test("runs, kit and video belong to one user only", async () => {
 });
 
 test("posting, replies, ideas, plan and tracked links", async () => {
-  await withApp({ X_CLIENT_ID: "cid" }, async (app, user, base) => {
+  await withApp({ X_CLIENT_ID: "cid", X_ENABLED: "yes" }, async (app, user, base) => {
     const c = await user("dev@example.com");
     const run = await analysed(c);
 
@@ -546,7 +546,7 @@ test("an app address typed without https is accepted, unsafe ones are not", () =
   }));
 
 test("a scheduled post that is long overdue is held, not sent", () =>
-  withApp({ X_CLIENT_ID: "x" }, async (app, user) => {
+  withApp({ X_CLIENT_ID: "x", X_ENABLED: "yes" }, async (app, user) => {
     const a = await user("one@example.com");
     const me = (await a("GET", "/api/me")).body.user;
     app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, 'x', '@dev', ?, ?)", me.id, app.db.seal({ accessToken: "t", expiresAt: Date.now() + 1e8, label: "@dev" }), new Date().toISOString());
@@ -792,6 +792,11 @@ test("a recording upload must really be a video, and becomes a demo only its own
     assert.equal((await b("GET", `/api/videos/${video.id}/video.mp4`)).status, 404);
     assert.equal((await a("GET", "/api/me")).body.usage.video.used, 1, "the refused upload was not counted");
   }));
+
+test("X stays off with keys alone, until it is switched on", () => {
+  assert.equal(loadConfig({ X_CLIENT_ID: "cid", X_CLIENT_SECRET: "s" }).x, undefined);
+  assert.equal(loadConfig({ X_CLIENT_ID: "cid", X_ENABLED: "yes" }).x?.clientId, "cid");
+});
 
 test("the target numbers count people who tried, paid and came back", () =>
   withApp({}, async (app, user) => {

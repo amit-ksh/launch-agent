@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Built it? Turn your repo and app link into a page review, launch posts with sources, a demo video and a weekly plan.">
+  <meta name="description" content="Paste your repo and app link. Get slideshows, demo videos and launch posts planned a week ahead, with every claim traced to your code.">
   <title>Launch agent: built it? Now make noise.</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/display.woff2" as="font" type="font/woff2" crossorigin>
@@ -15,168 +15,159 @@
   <nav>
     <a class="brand" href="/"><svg aria-hidden="true"><use href="/stickers.svg#mark"/></svg>launch agent</a>
     <div class="links">
-      <a href="#inside">What you get</a>
       <a href="#steps">How it works</a>
+      <a href="#inside">What you get</a>
       <a href="#pricing">Pricing</a>
       <a href="#faq">FAQ</a>
     </div>
     <div class="nav-end">
       <a class="signin" href="/login">Sign in</a>
-      <a class="btn small" href="/login?mode=signup">Get started</a>
+      <a class="btn tang small" href="/login?mode=signup">Get started</a>
     </div>
   </nav>
 
   <header class="hero">
-    <div class="ring" aria-hidden="true">
-      <div class="spin">
-        <span style-i="0"><svg class="sticker"><use href="/stickers.svg#rocket"/></svg></span>
-        <span style-i="1"><svg class="sticker"><use href="/stickers.svg#megaphone"/></svg></span>
-        <span style-i="2"><svg class="sticker"><use href="/stickers.svg#code"/></svg></span>
-        <span style-i="3"><svg class="sticker"><use href="/stickers.svg#play"/></svg></span>
-        <span style-i="4"><svg class="sticker"><use href="/stickers.svg#bubble"/></svg></span>
-        <span style-i="5"><svg class="sticker"><use href="/stickers.svg#search"/></svg></span>
-        <span style-i="6"><svg class="sticker"><use href="/stickers.svg#heart"/></svg></span>
-        <span style-i="7"><svg class="sticker"><use href="/stickers.svg#chart"/></svg></span>
-        <span style-i="8"><svg class="sticker"><use href="/stickers.svg#bulb"/></svg></span>
-        <span style-i="9"><svg class="sticker"><use href="/stickers.svg#link"/></svg></span>
-        <span style-i="10"><svg class="sticker"><use href="/stickers.svg#calendar"/></svg></span>
-        <span style-i="11"><svg class="sticker"><use href="/stickers.svg#camera"/></svg></span>
-      </div>
-      <svg class="core sticker"><use href="/stickers.svg#mark"/></svg>
-    </div>
-    <h1><span>Built it?</span> <span>Now make <em>noise.</em></span></h1>
-    <p class="sub">Paste your repo and app link. Get a page review, launch posts that show their sources, a demo video and a plan for next week.</p>
+    <h1>
+      <span class="line">Built it? Now make</span>
+      <span class="line"><span class="blob warm"><span class="faces" aria-hidden="true"><svg class="sticker"><use href="/stickers.svg#megaphone"/></svg><svg class="sticker"><use href="/stickers.svg#camera"/></svg><svg class="sticker"><use href="/stickers.svg#heart"/></svg></span>noise</span> from your <span class="blob cool"><span class="faces" aria-hidden="true"><svg class="sticker"><use href="/stickers.svg#code"/></svg></span>code</span></span>
+    </h1>
+    <p class="sub">Paste your repo and live link. Get slideshows, videos and posts planned a week ahead. You approve each one.</p>
     <form id="start">
       <label class="sr" for="repo">Public GitHub repo</label>
       <input id="repo" name="repo" required placeholder="github.com/you/project" autocomplete="off">
       <label class="sr" for="appUrl">Live app link</label>
       <input id="appUrl" name="appUrl" type="text" inputmode="url" autocapitalize="off" spellcheck="false" required placeholder="yourapp.com">
-      <button class="btn tang">Analyze it</button>
+      <button class="btn tang">Get started</button>
     </form>
-    <p class="note hand">you approve everything before it goes out</p>
+    <p class="fine">Free to start. Nothing is posted unless you approve it.</p>
   </header>
 
-  <section class="split" aria-labelledby="split-title">
-    <h2 id="split-title" class="sr">Your launch, in one place</h2>
-    <div class="split-stage">
-      <span class="word left" aria-hidden="true">Your</span>
-      <div class="phone" aria-label="Example of the app on a phone">
-        <div class="island"></div>
-        <div class="screen">
-          <div class="s-head"><svg><use href="/stickers.svg#mark"/></svg><b>Hey, builder</b></div>
-          <p class="s-label">Today</p>
-          <div class="s-card butter"><b>3 things to do</b><span>Your weekly plan</span></div>
-          <div class="s-card"><span class="chip mint">Approved</span><b>Post for X</b><span>Goes out Tue, 9:00</span></div>
-          <div class="s-card"><span class="chip pink">Question</span><b>“Does it work offline?”</b><span>Reply drafted</span></div>
-          <div class="s-card sky"><b>Demo video</b><span>22 seconds, ready</span></div>
-          <div class="s-btn">Review drafts</div>
+  <section class="stage" aria-label="Examples of what you get, with made-up data">
+    <article class="float left reveal" aria-hidden="true">
+      <span class="tick">✓</span>
+      <p><b>Claim checked</b><small>“Works offline” · README.md, line 13</small></p>
+    </article>
+    <div class="phone">
+      <div class="toast" aria-hidden="true"><svg class="sticker"><use href="/stickers.svg#mark"/></svg><p><b>Sent to your TikTok drafts</b><small>5 slides · Tuesday 9:00</small></p><span class="tick">✓</span></div>
+      <div class="screen">
+        <div class="pane" id="pane-slides">
+          <p class="ask">Make me a slideshow</p>
+          <p class="reply">Five slides from your real screens:</p>
+          <div class="fan"><span class="s1">POV: it is 6pm already</span><span class="s2">You opened 40 tabs</span><span class="s3">Tally times your focus</span></div>
+          <p class="ok"><span class="tick">✓</span> Waiting for your approval</p>
         </div>
-        <span class="float f1"><svg class="sticker"><use href="/stickers.svg#heart"/></svg></span>
-        <span class="float f2">README intro ✓</span>
-        <span class="float f3">+12 clicks</span>
+        <div class="pane" id="pane-week" hidden>
+          <p class="ask">Fill my week</p>
+          <p class="reply">Seven drafts, one tap each:</p>
+          <ul class="rows"><li><b>Mon</b>Slides · Question<i class="yes">Approved</i></li><li><b>Tue</b>Slides · POV<i class="yes">Approved</i></li><li><b>Wed</b>Post for X<i>Waiting</i></li><li><b>Thu</b>Slides · Hot take<i>Waiting</i></li><li><b>Fri</b>Slides · Steps<i class="no">Skipped</i></li></ul>
+        </div>
+        <div class="pane" id="pane-kit" hidden>
+          <p class="ask">What can I say about it?</p>
+          <p class="reply">Only what your code shows:</p>
+          <ul class="rows claims"><li><b>✓</b>Works offline<i>README.md</i></li><li><b>✓</b>No account needed<i>auth.ts</i></li><li><b>✓</b>Exports to CSV<i>export.ts</i></li><li class="dropped"><b>×</b>Syncs everywhere<i>no proof</i></li></ul>
+        </div>
       </div>
-      <span class="word right" aria-hidden="true">Launch</span>
     </div>
-    <div class="pile" aria-label="Channels: X, LinkedIn, Reddit, Indie Hackers, YouTube, Instagram">
-      <span>X</span><span>in</span><span>reddit</span><span>IH</span><span>YouTube</span><span>Insta</span><span>README</span><span>demo</span><span>issues</span><span>inbox</span>
-    </div>
-  </section>
-
-  <section id="inside" class="bento-wrap">
-    <div class="bento">
-      <article class="t-word reveal"><p>launch<br>agent</p></article>
-      <article class="t-proof reveal">
-        <h3>Proof,<br>not hype.</h3>
-        <div class="sticky"><p class="hand">“No sign-up needed.”</p><small>README.md, line 13</small></div>
-        <p>Claims are kept only when the quote is really in your code or page.</p>
-      </article>
-      <article class="t-review reveal">
-        <svg class="sticker"><use href="/stickers.svg#search"/></svg>
-        <h3>See it like a stranger.</h3>
-        <p>Desktop and phone screenshots, with fixes you can paste.</p>
-      </article>
-      <article class="t-video reveal">
-        <div class="mini-video" aria-hidden="true"><div class="frame f-a">Meet your app</div><div class="frame f-b">What it does</div><div class="frame f-c">Try it today</div><span class="progress"></span></div>
-        <h3>A demo video, without recording.</h3>
-      </article>
-      <article class="t-queue reveal">
-        <h3>Queue it.<br>Approve it.</h3>
-        <ul><li><span>Tue</span>X post<b>approved</b></li><li><span>Wed</span>LinkedIn<b>approved</b></li><li><span>Fri</span>Reddit<b>you post</b></li></ul>
-      </article>
-      <article class="t-inbox reveal">
-        <p class="msg m1">Love the keyboard shortcuts!</p>
-        <p class="msg m2">Can it export to PDF?</p>
-        <p class="msg m3">Crashes on my phone.</p>
-        <h3>Replies sorted into praise, questions, bugs and requests.</h3>
-      </article>
-      <article class="t-ideas reveal">
-        <svg class="sticker"><use href="/stickers.svg#bulb"/></svg>
-        <h3>Know what to build next.</h3>
-        <p>Requests are grouped, counted and turned into GitHub issues.</p>
-      </article>
+    <article class="float right reveal" aria-hidden="true">
+      <svg class="sticker"><use href="/stickers.svg#chart"/></svg>
+      <p><b>What gets seen</b><small>Question slides lead this week</small></p>
+    </article>
+    <div class="seg" role="group" aria-label="Choose an example">
+      <button type="button" data-pane="slides" aria-pressed="true">Slideshow</button>
+      <button type="button" data-pane="week" aria-pressed="false">My week</button>
+      <button type="button" data-pane="kit" aria-pressed="false">Claims</button>
     </div>
   </section>
 
-  <section id="steps" class="steps wrap">
-    <h2 class="reveal">Ship, show, listen.<br><span class="hand">then do it again</span></h2>
-    <ol>
+  <section id="steps" class="wrap">
+    <h2 class="two reveal">Two minutes of setup.<span>Then you just approve.</span></h2>
+    <ol class="steps">
       <li class="reveal">
-        <div class="art a1"><svg class="sticker"><use href="/stickers.svg#code"/></svg><svg class="sticker"><use href="/stickers.svg#search"/></svg></div>
-        <h3>1. Point it at your work</h3>
-        <p>A public repo and your live page. No code from the repo is ever run.</p>
+        <div class="art" aria-hidden="true"><span class="field"><svg><use href="/icons.svg#link"/></svg>github.com/you/tally</span><span class="field"><svg><use href="/icons.svg#external"/></svg>tally.app <i class="tick">✓</i></span></div>
+        <span class="num">1</span>
+        <p><b>It reads your app.</b> A public repo and your live page. No code from the repo is ever run.</p>
       </li>
       <li class="reveal">
-        <div class="art a2"><svg class="sticker"><use href="/stickers.svg#megaphone"/></svg><svg class="sticker"><use href="/stickers.svg#camera"/></svg></div>
-        <h3>2. Check, then publish</h3>
-        <p>Untick anything wrong. Edit the drafts. Nothing goes out without your approval.</p>
+        <div class="art" aria-hidden="true"><span class="field"><i class="tick">✓</i>Works offline</span><span class="field"><i class="tick">✓</i>Exports to CSV</span><span class="field off"><i class="cross">×</i>Syncs everywhere</span></div>
+        <span class="num">2</span>
+        <p><b>You check the facts.</b> Each claim links to the line that shows it. Untick anything wrong.</p>
       </li>
       <li class="reveal">
-        <div class="art a3"><svg class="sticker"><use href="/stickers.svg#bubble"/></svg><svg class="sticker"><use href="/stickers.svg#chart"/></svg></div>
-        <h3>3. Listen and plan</h3>
-        <p>Bring replies in, see which links got clicks, and get three actions for the week.</p>
+        <div class="art days" aria-hidden="true"><span><i class="c1"></i>M</span><span><i class="c2"></i>T</span><span><i class="c3"></i>W</span><span><i class="c4"></i>T</span><span><i class="c5"></i>F</span></div>
+        <span class="num">3</span>
+        <p><b>It drafts your week.</b> Slideshows and posts for seven days. Approve, edit or skip.</p>
+      </li>
+      <li class="reveal">
+        <div class="art bars" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3 top"></span><span class="b4"></span><span class="b5"></span><span class="b6"></span></div>
+        <span class="num">4</span>
+        <p><b>It posts, then learns.</b> Views and likes come back, and next week leans on what worked.</p>
       </li>
     </ol>
+    <p class="center reveal"><a class="btn tang big" href="/login?mode=signup">Start with your repo</a></p>
   </section>
 
-  <section class="screens" aria-label="Example screens">
-    <h2 class="reveal">Small enough for one person.</h2>
-    <div class="carousel">
-      <figure class="scr" data-pos="0"><div class="scr-body"><span class="chip tang">Analyze</span><h4>12 claims found</h4><label><i>✓</i>Works offline</label><label><i>✓</i>No account needed</label><label class="off"><i>×</i>Syncs everywhere</label><b class="s-btn">Write the kit</b></div></figure>
-      <figure class="scr" data-pos="1"><div class="scr-body"><span class="chip butter">Schedule</span><h4>This week</h4><div class="cal"><i></i><i class="on">X</i><i></i><i class="on p">in</i><i></i><i class="on m">r/</i><i></i><i></i><i class="on">▶</i><i></i><i></i><i></i><i></i><i></i></div><label><i>✓</i>Tue · launch post on X</label><label><i>✓</i>Wed · LinkedIn story</label><label><i>✓</i>Fri · ask Reddit for feedback</label><b class="s-btn">Approve 4 drafts</b></div></figure>
-      <figure class="scr" data-pos="2"><div class="scr-body"><span class="chip pink">Inbox</span><h4>5 new replies</h4><p class="msg m1">Love it!</p><p class="msg m2">PDF export?</p><p class="msg m3">Crash on phone</p><b class="s-btn">Draft replies</b></div></figure>
+  <section id="inside" class="wrap">
+    <h2 class="two reveal">Everything for the launch.<span>In one place.</span></h2>
+    <div class="bento">
+      <article class="tile wide reveal">
+        <p><b>Post where your users are.</b> Connect once. Approved posts go out on their day. TikTok videos wait in your drafts for you to finish.</p>
+        <ul class="channels" aria-label="Channels">
+          <li><i class="c2"></i>Instagram<span>slides, Reels, comments</span></li>
+          <li><i class="c3"></i>TikTok<span>drafts, view counts</span></li>
+          <li><i class="c5"></i>YouTube<span>videos, comments</span></li>
+          <li><i class="c1"></i>Reddit<span>posts, replies</span></li>
+          <li><i class="c4"></i>LinkedIn<span>posts</span></li>
+          <li><i class="c6"></i>X and Indie Hackers<span>opens the compose box</span></li>
+        </ul>
+      </article>
+      <article class="tile reveal">
+        <p><b>You have the last word.</b> Approve, edit or skip. Skipped drafts are never posted.</p>
+        <div class="switches" aria-hidden="true"><span>Approve each draft<i class="on"></i></span><span>Post without asking<i></i></span><span>Never more than an hour late<i class="on"></i></span></div>
+      </article>
+      <article class="tile reveal">
+        <p><b>Your app on screen.</b> Upload a screen recording and get it back vertical, with a hook and captions.</p>
+        <div class="vertical" aria-hidden="true"><b>Stop guessing where your time went</b><span></span><em>Tracks focus time</em></div>
+      </article>
+      <article class="tile wide reveal">
+        <p><b>Remake what you liked.</b> Paste a post that caught your eye. Get the same shape with your own facts, never its words.</p>
+        <div class="remake" aria-hidden="true"><span class="from">“Nobody tells you this about studying…”</span><i>→</i><span class="to">“Nobody tells you where the afternoon goes. Tally does.”</span></div>
+      </article>
+      <ul class="tile full features">
+        <li><svg class="c1"><use href="/icons.svg#check"/></svg><b>Claims with sources</b>A quote that is not in your code is thrown out.</li>
+        <li><svg class="c2"><use href="/icons.svg#spark"/></svg><b>Page review</b>Desktop and phone screenshots, with fixes to paste.</li>
+        <li><svg class="c3"><use href="/icons.svg#slides"/></svg><b>Slideshows</b>Six formats people already swipe through.</li>
+        <li><svg class="c4"><use href="/icons.svg#video"/></svg><b>Demo videos</b>From screenshots, with captions and voiceover.</li>
+        <li><svg class="c5"><use href="/icons.svg#chart"/></svg><b>Results</b>Views, likes and comments for each post.</li>
+        <li><svg class="c6"><use href="/icons.svg#inbox"/></svg><b>Reply inbox</b>Comments sorted, with replies drafted.</li>
+        <li><svg class="c1"><use href="/icons.svg#bulb"/></svg><b>Ideas board</b>Requests grouped and turned into GitHub issues.</li>
+        <li><svg class="c2"><use href="/icons.svg#link"/></svg><b>Tracked links</b>See which post brought people.</li>
+      </ul>
     </div>
-    <div class="dots" role="group" aria-label="Choose a screen">
-      <button type="button" aria-label="Analyze screen"></button><button type="button" aria-label="Schedule screen"></button><button type="button" aria-label="Inbox screen"></button>
-    </div>
-    <p class="hand caption">example data</p>
   </section>
 
   <section id="pricing" class="pricing wrap">
-    <h2 class="reveal">Simple prices</h2>
+    <h2 class="two reveal">Pick a plan.<span>Start free.</span></h2>
     <p class="price-note reveal" id="priceNote">Planned prices.</p>
     <div class="plans">
       <article class="reveal"><h3>Free</h3><p class="amt">$0</p><ul><li>Page review</li><li>One sample post</li><li>3 analyses a month</li></ul><a class="btn ghost" href="/login?mode=signup">Start free</a></article>
       <article class="reveal hot"><span class="chip butter">one time</span><h3>Launch kit</h3><p class="amt">$19</p><ul><li>Full kit for one product</li><li>Source links</li><li>Demo video</li></ul><a class="btn tang" href="/login?mode=signup">Get the kit</a></article>
-      <article class="reveal"><h3>Pro</h3><p class="amt">$19<small>/month</small></p><ul><li>30 queued posts</li><li>4 videos a month</li><li>Inbox, ideas, weekly plan</li></ul><a class="btn ghost" href="/login?mode=signup">Choose Pro</a></article>
-      <article class="reveal"><h3>Studio</h3><p class="amt">$39<small>/month</small></p><ul><li>3 products</li><li>120 queued posts</li><li>15 videos a month</li></ul><a class="btn ghost" href="/login?mode=signup">Choose Studio</a></article>
+      <article class="reveal"><h3>Pro</h3><p class="amt">$19<small>/month</small></p><ul><li>30 queued posts</li><li>20 slideshows, 4 videos</li><li>Inbox, ideas, weekly plan</li></ul><a class="btn ghost" href="/login?mode=signup">Choose Pro</a></article>
+      <article class="reveal"><h3>Studio</h3><p class="amt">$39<small>/month</small></p><ul><li>3 products</li><li>120 queued posts</li><li>60 slideshows, 15 videos</li></ul><a class="btn ghost" href="/login?mode=signup">Choose Studio</a></article>
     </div>
   </section>
 
   <section id="faq" class="faq wrap">
-    <h2 class="reveal">Questions</h2>
-    <details class="reveal"><summary>Does it post without asking me?</summary><p>No. Only posts you approve are sent, and only to accounts you connect. You can also copy any draft and post it yourself.</p></details>
+    <h2 class="two reveal">Questions.</h2>
+    <details class="reveal"><summary>Does it post without asking me?</summary><p>No. Only drafts you approve are sent, and only to accounts you connect. You can also copy any draft and post it yourself.</p></details>
+    <details class="reveal"><summary>Is there an AI influencer or avatar?</summary><p>No. Slides and videos show your real screens and checked claims. Nobody pretends to be your customer.</p></details>
     <details class="reveal"><summary>Can it read private repos?</summary><p>No. It reads public GitHub repos only.</p></details>
     <details class="reveal"><summary>Can the drafts be wrong?</summary><p>Yes. It checks that each quote exists, not that it supports the claim. Read before you publish.</p></details>
     <details class="reveal"><summary>Where does my data go?</summary><p>Text from your repo, page and comments is sent to an AI model to write drafts. You can delete a run or your whole account at any time. See the <a href="/privacy">privacy page</a>.</p></details>
   </section>
 
   <footer>
-    <div class="big" aria-hidden="true">
-      <svg class="sticker"><use href="/stickers.svg#rocket"/></svg>
-      <span>make noise</span>
-      <svg class="sticker"><use href="/stickers.svg#star"/></svg>
-    </div>
-    <a class="btn butter" href="/login?mode=signup">Start with your repo</a>
+    <h2 class="two">Ship it.<span>Then tell people.</span></h2>
+    <a class="btn tang big" href="/login?mode=signup">Start with your repo</a>
     <div class="foot"><span>launch agent · early version</span><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
   </footer>
 

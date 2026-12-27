@@ -1,5 +1,5 @@
 body { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; }
-aside { position: relative; display: flex; flex-direction: column; justify-content: space-between; padding: 30px; color: var(--paper); background: var(--plum); border-radius: 0 var(--r-l) var(--r-l) 0; overflow: hidden; }
+aside { position: relative; display: flex; flex-direction: column; justify-content: space-between; padding: 30px; color: var(--ink); background: var(--cream) radial-gradient(rgb(63 28 102 / 14%) 1.4px, transparent 1.6px) 0 0 / 15px 15px; overflow: hidden; }
 .cluster { position: relative; height: 340px; }
 .cluster .sticker { position: absolute; left: 50%; top: 50%; width: 86px; height: 86px; margin: -43px; animation: float 6s ease-in-out infinite, pop .7s var(--spring) both; }
 .cluster .core { width: 170px; height: 170px; margin: -85px; }
@@ -9,9 +9,9 @@ aside { position: relative; display: flex; flex-direction: column; justify-conte
 main { display: grid; place-items: center; align-content: center; padding: 32px 20px; }
 .box { width: min(400px, 100%); }
 .mobile { display: none; margin-bottom: 28px; }
-.tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 26px; background: var(--paper); border-radius: 99px; }
+.tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 26px; background: var(--cream); border-radius: 99px; }
 .tabs button { flex: 1; min-height: 40px; font: 700 .9rem "Display", sans-serif; color: var(--muted); background: none; border: 0; border-radius: 99px; cursor: pointer; transition: background .25s, color .25s; }
-.tabs button[aria-selected="true"] { color: var(--paper); background: var(--plum); }
+.tabs button[aria-selected="true"] { color: var(--ink); background: var(--paper); box-shadow: 0 6px 14px -8px rgb(42 15 71 / 45%); }
 h1 { font-size: 2.6rem; margin-bottom: 18px; }
 form { display: grid; gap: 14px; }
 label { display: grid; gap: 6px; }

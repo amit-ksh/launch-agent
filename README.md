@@ -1,6 +1,6 @@
 # Launch agent
 
-For indie developers: paste a public GitHub repo and a live app link, get a page review, launch drafts where each claim points to your own code, a demo video, swipeable slides for TikTok and Instagram, a posting queue, a reply inbox, an ideas board and a weekly plan.
+For indie developers: paste a public GitHub repo and a live app link, get a page review, launch drafts where each claim points to your own code, a demo video, swipeable slides for TikTok and Instagram, a week of drafts you approve one by one, a posting queue, post results, a reply inbox, an ideas board and a weekly plan.
 
 Built for Fly.io Hack-mas 2026. "Launch agent" is a working name.
 
@@ -28,8 +28,9 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 | Everything free, capped per day | Paddle plans and one-time kit |
 | "Open" fills the site's compose box | Publish to X and LinkedIn |
 | Paste comments | Fetch X, Reddit, YouTube and Instagram comments (LinkedIn offers no way to read them) |
-| Download the video | Publish it to YouTube or Instagram |
-| Download slides with their caption | Publish them to Instagram as a carousel |
+| Download the video | Publish it to YouTube or Instagram, or send it to TikTok |
+| Download slides with their caption | Publish them to Instagram as a carousel, or send them to TikTok as a video |
+| Type a post's numbers in | Read them from Instagram, YouTube, Reddit and TikTok |
 | Copy a reply | Send it on X, Reddit, YouTube or Instagram |
 | Silent video with captions | Voiceover |
 
@@ -39,7 +40,14 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 
 - Slides use your screenshots, pictures you add, and only the claims you left ticked. There are no AI-made people or photos.
 - A slide about the product without a source is flagged, and so is any figure the sources do not show.
-- TikTok slides are downloaded, not sent: TikTok takes photo posts only from a web domain it has verified, and keeps posts from apps it has not audited private.
+- To TikTok they go as a short video, because TikTok takes photo posts only from a web domain it has verified. By default it lands in your TikTok drafts; posting directly is visible only to you, which is TikTok's rule for apps it has not audited.
+- "Remake" takes a post you paste and writes the same shape with your claims. Sentences copied from it are dropped.
+
+## Your week, results and recordings
+
+- **Week**: one click drafts five slideshows and two text posts. Approve, edit or skip each. Approved slides can post to Instagram or TikTok drafts on their day, once, and never more than an hour late.
+- **Results**: views, likes and comments per post, read where a connected account can say and typed where it cannot. New ideas and the weekly plan lean on what was seen most.
+- **Screen recordings**: upload an MP4, MOV or WebM and get a vertical demo with a hook and captions. The upload is deleted after use.
 
 ## On a Sprite
 
@@ -63,7 +71,9 @@ The app now uses GLM-5.4 (writing) and GLM-5.3 Flash (sorting) on Fireworks. On 
 
 Post ideas were written by GLM-5.4 on Nebius from a saved analysis, and the slides drawn, downloaded and unzipped on Windows. Neither has been run on a Sprite yet.
 
-Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn, Reddit, YouTube or Instagram (slides included), and reading YouTube or Instagram comments through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
+The week, TikTok, results, remake and recording demos pass tests with stand-ins; recording demos and the new screens were also checked locally in a browser with a generated clip.
+
+Not tested against the real service: the Claude API and connector route, WorkOS, publishing to X, LinkedIn, Reddit, YouTube, Instagram or TikTok (slides included), reading YouTube or Instagram comments, and reading post results through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
 
 ## Safety
 

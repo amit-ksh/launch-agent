@@ -11,7 +11,10 @@ function apply() {
   $("invite").hidden = !(signup && $("invite").dataset.needed);
   $("tab-signin").setAttribute("aria-selected", String(!signup));
   $("tab-signup").setAttribute("aria-selected", String(signup));
+  if (sso) sso(signup);
 }
+/** With WorkOS: set once the server says so, then redraws its part for the chosen tab */
+let sso;
 const fail = (message) => {
   $("error").textContent = message;
   $("error").hidden = !message;
@@ -43,7 +46,7 @@ form.onsubmit = async (event) => {
   }
 };
 
-const problems = { expired: "That sign-in expired. Try again.", failed: "Sign-in did not work. Try again.", unverified: "Verify your email address first.", invite: "To create an account, enter the invite code and continue." };
+const problems = { expired: "That sign-in expired. Try again.", failed: "Sign-in did not work. Try again.", unverified: "Verify your email address first.", invite: "To create an account, enter the invite code and continue.", badinvite: "That invite code is not right." };
 fail(problems[new URLSearchParams(location.search).get("error")] ?? "");
 apply();
 
@@ -53,20 +56,21 @@ if (config.invite) $("invite").dataset.needed = "1";
 if (config.signIn === "workos") {
   form.hidden = true;
   $("sso").hidden = false;
-  // Someone with an account just presses Continue. The code box is for those making one.
-  const asking = new URLSearchParams(location.search);
-  const creating = asking.get("mode") === "signup" || asking.get("error") === "invite";
-  $("ssoInviteRow").hidden = !(config.invite && creating);
-  $("ssoNew").hidden = !(config.invite && !creating);
-  $("ssoNew").onclick = () => {
-    $("ssoInviteRow").hidden = false;
-    $("ssoNew").hidden = true;
+  // Signing in needs no code. Creating an account does, and WorkOS's own page cannot ask for it.
+  sso = (signup) => {
+    const needed = signup && config.invite;
+    $("ssoInviteRow").hidden = !needed;
+    // A link rather than a form: the page's security rules stop a form being redirected to another site.
+    const query = new URLSearchParams({ screen: signup ? "sign-up" : "sign-in", ...(needed ? { invite: $("ssoInvite").value } : {}) });
+    $("workos").href = `/auth/workos?${query}`;
+    $("workos").textContent = signup ? "Create account" : "Sign in";
+  };
+  $("ssoInvite").oninput = () => (fail(""), sso(true));
+  $("workos").onclick = (event) => {
+    if ($("ssoInviteRow").hidden || $("ssoInvite").value.trim()) return;
+    event.preventDefault();
+    fail("Enter your invite code");
     $("ssoInvite").focus();
   };
-  // A link rather than a form: the page's security rules stop a form being redirected to another site.
-  $("ssoInvite").oninput = () => ($("workos").href = `/auth/workos?${new URLSearchParams({ invite: $("ssoInvite").value })}`);
-  document.querySelector(".tabs").hidden = true;
-  $("title").textContent = "Sign in";
 }
 apply();
-if (config.signIn === "workos") $("title").textContent = "Sign in";

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS video_posts (video_id TEXT NOT NULL REFERENCES videos
 CREATE TABLE IF NOT EXISTS post_ideas (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slideshows (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL, status TEXT NOT NULL, step TEXT NOT NULL, error TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slideshow_posts (slideshow_id TEXT NOT NULL REFERENCES slideshows(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, provider TEXT NOT NULL, external_id TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS results (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, ref TEXT NOT NULL, views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER, typed INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL DEFAULT '', url TEXT, at TEXT NOT NULL, PRIMARY KEY (user_id, ref));
 CREATE TABLE IF NOT EXISTS activity (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, PRIMARY KEY (user_id, day));
 CREATE TABLE IF NOT EXISTS first_paid (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -29,6 +30,9 @@ CREATE INDEX IF NOT EXISTS runs_user ON runs(user_id, created_at);
 CREATE INDEX IF NOT EXISTS posts_due ON posts(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS clicks_code ON clicks(code, at);
 `;
+
+/** Columns added after a table was first made. Existing databases get them on start. */
+const ADDED: [string, string, string][] = [["video_posts", "external_id", "TEXT"]];
 
 type Value = string | number | null;
 
@@ -43,6 +47,10 @@ export class Db {
     this.#db = new DatabaseSync(path.join(dir, "app.db"));
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
     this.#db.exec(SCHEMA);
+    for (const [table, column, type] of ADDED) {
+      const has = this.#db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
+      if (!has) this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
     if (!secret) {
       const file = path.join(dir, "secret.key");
       if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString("hex"), { mode: 0o600 });

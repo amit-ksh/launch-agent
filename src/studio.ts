@@ -60,14 +60,17 @@ export interface WeeklyPlan {
 
 export async function weeklyPlan(
   model: Model,
-  input: { product: string; appUrl: string; commits: string[]; ideas: unknown[]; links: unknown[]; posts: unknown[] },
+  input: { product: string; appUrl: string; commits: string[]; ideas: unknown[]; links: unknown[]; posts: unknown[]; results?: unknown[] },
 ): Promise<WeeklyPlan> {
   const plan = await model<WeeklyPlan>({
     system: `You advise a solo developer on getting users. Recommend only what one person can do this week.\n${RULES}`,
     prompt: `Product: ${input.product}. App link: ${input.appUrl}
 
 What happened:
-${wrap({ commitsThisWeek: input.commits, openIdeas: input.ideas, trackedLinks: input.links, recentPosts: input.posts })}
+${wrap({ commitsThisWeek: input.commits, openIdeas: input.ideas, trackedLinks: input.links, recentPosts: input.posts, howKindsOfPostDid: input.results ?? [] })}
+
+When howKindsOfPostDid has numbers, suggest more of what was seen most and say so in why.
+
 
 Return a two-sentence summary of the week and exactly three actions. Each has a title, why (grounded in the data above, or say there is no data yet), a channel ("X", "LinkedIn", "Reddit", "Indie Hackers" or "Product") and a draft the developer can edit (a post, or a short task description for "Product"). When a draft needs a link, use a tracked link url from the data or the app link, never a placeholder.`,
     schema: object({ summary: string, actions: list(object({ title: string, why: string, channel: string, draft: string })) }),

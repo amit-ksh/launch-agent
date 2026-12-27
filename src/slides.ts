@@ -51,7 +51,7 @@ export function cleanSlides(raw: unknown, run: Run): Slide[] {
     .slice(0, MAX_SLIDES);
 }
 
-export async function writeIdeas(model: Model, run: Run, options: { note?: string; used?: string[] } = {}): Promise<Idea[]> {
+export async function writeIdeas(model: Model, run: Run, options: { note?: string; used?: string[]; worked?: string[] } = {}): Promise<Idea[]> {
   const profile = run.profile!;
   const shots = pictures(run);
   const answer = await model<{ postIdeas: { format: string; why: string; slides: unknown; caption: string; hashtags: string[] }[] }>({
@@ -70,7 +70,7 @@ ${wrap(shots)}
 
 Formats:
 ${Object.entries(FORMATS).map(([id, f]) => `- ${id}: ${f.guide}`).join("\n")}
-${options.used?.length ? `\nOpenings already used, so write different ones:\n${wrap(options.used)}\n` : ""}${options.note ? `\nThe developer asked for this. Follow it unless it needs an invented fact:\n${wrap(options.note)}\n` : ""}
+${options.worked?.length ? `\nWhat got seen most so far. Lean towards these formats, with new words:\n${wrap(options.worked)}\n` : ""}${options.used?.length ? `\nOpenings already used, so write different ones:\n${wrap(options.used)}\n` : ""}${options.note ? `\nThe developer asked for this. Follow it unless it needs an invented fact:\n${wrap(options.note)}\n` : ""}
 Return postIdeas: exactly 5 posts, each in a different format that suits this product. Each has:
 - format: one id from the list.
 - why: one plain sentence on why this could work for this audience. No promise of views.

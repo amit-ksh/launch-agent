@@ -361,6 +361,54 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     return { posts: (media.data ?? []).slice(0, 5).length, comments: found };
   }
 
+  const count = (value: unknown) => (value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value));
+
+  /** Views and likes for posts this account published. A post that cannot be read is left out. */
+  async function postNumbers(userId: string, provider: "youtube" | "instagram" | "reddit", token: Token, ids: string[]) {
+    const call = (tool: string, args: Record<string, unknown>) => composioFor(token).execute(userId, token.composio!, tool, args);
+    const found = new Map<string, { views: number | null; likes: number | null; comments: number | null; shares: number | null }>();
+    if (provider === "youtube") {
+      const data = await call("YOUTUBE_GET_VIDEO_DETAILS_BATCH", { id: ids, parts: ["statistics"] });
+      for (const item of data.response_data?.items ?? data.items ?? []) {
+        const n = item.statistics ?? {};
+        found.set(String(item.id), { views: count(n.viewCount), likes: count(n.likeCount), comments: count(n.commentCount), shares: null });
+      }
+    } else if (provider === "reddit") {
+      const data = await call("REDDIT_GET_POSTS_BY_FULLNAME", { fullnames: ids.map((id) => `t3_${id.replace(/^t3_/, "")}`) });
+      // Reddit tells an author the score and the number of comments, not how many saw it.
+      for (const child of data.data?.children ?? data.children ?? []) {
+        const post = child.data ?? child;
+        found.set(String(post.id), { views: count(post.view_count), likes: count(post.score), comments: count(post.num_comments), shares: null });
+      }
+    } else {
+      for (const id of ids) {
+        try {
+          const media = await call("INSTAGRAM_GET_IG_MEDIA", { ig_media_id: id, fields: "like_count,comments_count" });
+          const insights = await call("INSTAGRAM_GET_IG_MEDIA_INSIGHTS", { ig_media_id: id, metric: ["views", "shares"] }).catch(() => ({}) as any);
+          const metric = (name: string) => {
+            const entry = (insights.data ?? []).find((m: any) => m.name === name);
+            return count(entry?.values?.[0]?.value ?? entry?.total_value?.value);
+          };
+          found.set(id, { views: metric("views"), likes: count(media.like_count), comments: count(media.comments_count), shares: metric("shares") });
+        } catch (error) {
+          if (!found.size && id === ids.at(-1)) throw error;
+        }
+      }
+    }
+    return found;
+  }
+
+  /** The account's own public TikTok videos, with their numbers */
+  async function tiktokVideos(userId: string, token: Token) {
+    const data = await composioFor(token).execute(userId, token.composio!, "TIKTOK_LIST_VIDEOS", { max_count: 20 });
+    return ((data.data?.videos ?? data.videos ?? []) as any[]).map((v) => ({
+      id: String(v.id),
+      label: String(v.title || v.video_description || "TikTok video"),
+      url: typeof v.share_url === "string" && v.share_url.startsWith("https://www.tiktok.com/") ? v.share_url : "https://www.tiktok.com/",
+      views: count(v.view_count), likes: count(v.like_count), comments: count(v.comment_count), shares: count(v.share_count),
+    }));
+  }
+
   /** Answers one comment. Only ever called after the person confirms the text. */
   async function sendReply(userId: string, provider: Provider, token: Token, commentId: string, text: string): Promise<void> {
     if (provider === "x") {
@@ -382,7 +430,7 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     }
   }
 
-  return { via, authorize, exchange, fresh, publish, publishVideo, publishCarousel, sendReply, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
+  return { via, authorize, exchange, fresh, publish, publishVideo, publishCarousel, postNumbers, tiktokVideos, sendReply, instagramComments, redditSubmit, xReplies, youtubeComments, redditComments, composio, composioToken };
 }
 
 export type Social = ReturnType<typeof createSocial>;

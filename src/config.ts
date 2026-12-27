@@ -35,7 +35,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   // A Nebius key selects Nebius unless MODEL_PROVIDER says otherwise.
   const provider = env.MODEL_PROVIDER === "claude-cli" ? "claude-cli"
     : env.MODEL_PROVIDER === "nebius" || (!env.MODEL_PROVIDER && env.NEBIUS_API_KEY) ? "nebius" : "api";
-  const defaults = provider === "nebius" ? { main: "zai-org/GLM-5.4", fast: "openai/gpt-oss-120b" } : { main: "claude-sonnet-5-6", fast: "claude-haiku-5-5" };
+  const defaults = provider === "nebius" ? { main: "deepseek-ai/DeepSeek-V4.1-Flash-1017", fast: "deepseek-ai/DeepSeek-V4.1-Flash-1017" } : { main: "claude-sonnet-5-6", fast: "claude-haiku-5-5" };
   return {
     port,
     host,

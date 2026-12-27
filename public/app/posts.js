@@ -1,7 +1,6 @@
-import { api, ask, button, chip, copy, el, empty, external, field, head, icon, tabs, toast, when } from "./core.js";
+import { api, appIcon, appIn, ask, button, chip, copy, el, empty, external, field, head, icon, tabs, toast, when } from "./core.js";
 
 const CHANNELS = { X: 280, LinkedIn: 3000, Reddit: 10000, "Indie Hackers": 10000 };
-const SHORT = { X: "X", LinkedIn: "in", Reddit: "r/", "Indie Hackers": "IH" };
 const xLength = (text) => [...text.replace(/https?:\/\/\S+/g, "x".repeat(23))].length;
 const measure = (channel, text) => (channel === "X" ? xLength(text) : [...text].length);
 const localInput = (date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -13,7 +12,9 @@ function composer(ctx) {
   const titleField = field("Title", title);
   const body = el("textarea", { rows: 4, placeholder: "What did you ship?" });
   const count = el("span", { className: "count" });
+  const mark = el("span", { className: "pick" });
   const update = () => {
+    mark.replaceChildren(appIcon(appIn(channel.value)));
     const length = measure(channel.value, body.value);
     count.textContent = `${length} / ${CHANNELS[channel.value]}`;
     count.classList.toggle("over", length > CHANNELS[channel.value]);
@@ -23,7 +24,7 @@ function composer(ctx) {
   update();
   return el("section", { className: "card stack" },
     el("h2", { textContent: "Write a post" }),
-    field("Channel", channel), titleField, field("Text", body),
+    field("Channel", el("span", { className: "picker" }, mark, channel)), titleField, field("Text", body),
     el("div", { className: "row between" }, count, button("Save draft", async () => {
       await api("/api/posts", { method: "POST", body: { channel: channel.value, title: title.value, body: body.value } });
       toast("Saved");
@@ -47,7 +48,7 @@ function calendar(ctx, posts) {
       className: [date.getMonth() === month ? "" : "other", key === new Date().toDateString() ? "today" : "", key === view.day ? "picked" : ""].join(" "),
       "aria-label": `${date.toDateString()}, ${items.length} posts`,
       onclick: () => ((view.day = view.day === key ? null : key), ctx.reload()),
-    }, String(date.getDate()), items.slice(0, 3).map((p) => el("em", { className: p.status, textContent: SHORT[p.channel] }))));
+    }, String(date.getDate()), items.slice(0, 3).map((p) => el("em", { className: p.status, title: p.channel }, appIcon(appIn(p.channel))))));
   }
   const shift = (by) => () => ((view.month = new Date(year, month + by, 1)), ctx.reload());
   return el("section", { className: "card" },

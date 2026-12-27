@@ -1,4 +1,4 @@
-import { api, ask, button, chip, el, empty, external, head, link, toast } from "./core.js";
+import { api, appIcon, appIn, ask, button, chip, el, empty, external, head, link, toast } from "./core.js";
 
 const NAMES = { x: "X", linkedin: "LinkedIn", reddit: "Reddit", youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok", "indie hackers": "Indie Hackers" };
 const short = (n) => (n === null ? "–" : new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n));
@@ -24,7 +24,7 @@ export async function results(ctx) {
         el("div", { className: "bars" }, seen.slice(0, 6).map((b) => {
           const fill = el("i");
           fill.style.width = `${(b.averageViews / top) * 100}%`;
-          return el("div", { className: "bar" }, el("span", { textContent: `${b.format} on ${b.where}` }), el("span", {}, fill), el("span", { textContent: short(b.averageViews) }));
+          return el("div", { className: "bar" }, el("span", {}, appIn(b.where) ? appIcon(appIn(b.where)) : null, ` ${b.format} on ${b.where}`), el("span", {}, fill), el("span", { textContent: short(b.averageViews) }));
         })))
     : null;
 

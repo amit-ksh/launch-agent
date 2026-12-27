@@ -1,4 +1,4 @@
-import { api, ask, button, chip, copy, el, empty, field, head, link, toast } from "./core.js";
+import { api, appIcon, ask, button, chip, copy, el, empty, field, head, link, toast } from "./core.js";
 
 export async function links(ctx) {
   const [list, runs] = await Promise.all([api("/api/links"), api("/api/runs")]);
@@ -113,6 +113,7 @@ export async function account(ctx) {
   const accounts = el("section", { className: "card stack" },
     el("h2", { textContent: "Connected accounts" }),
     connections.map((c) => el("div", { className: "connection" },
+      appIcon(c.provider),
       el("div", {}, el("b", { textContent: APPS[c.provider][0] }),
         el("p", { className: "muted", textContent: c.label ?? (c.available ? `Not connected. ${APPS[c.provider][1]}` : "Not set up on this server. You can still do it by hand") })),
       c.label

@@ -1,4 +1,4 @@
-import { api, appIcon, ask, button, chip, copy, el, empty, field, head, link, toast } from "./core.js";
+import { api, appIcon, ask, button, chip, copy, el, empty, field, head, link, signOut, toast } from "./core.js";
 
 export async function links(ctx) {
   const [list, runs] = await Promise.all([api("/api/links"), api("/api/runs")]);
@@ -128,10 +128,7 @@ export async function account(ctx) {
     el("p", { className: "muted", textContent: me.user.email }),
     el("div", { className: "row" },
       link("Download my data", "/api/account/export"),
-      button("Sign out", async () => {
-        await api("/api/auth/logout", { method: "POST" });
-        location.href = "/";
-      }, "btn ghost"),
+      button("Sign out", signOut, "btn ghost"),
       button("Delete account", async () => {
         const answer = await ask({ title: "Delete your account?", text: "Everything is removed and cannot be brought back. Type DELETE to confirm.", fields: [{ name: "word", label: "Confirm", required: true }], yes: "Delete forever" });
         if (!answer) return;

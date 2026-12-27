@@ -1,7 +1,9 @@
 body { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 22px; padding: 22px 14px; color: var(--ink); background: #fbfafd; border-right: 1px solid var(--line); }
 .side .brand { padding: 0 10px; }
-.side nav { position: relative; display: grid; gap: 3px; }
+.side nav { position: relative; display: grid; gap: 3px; align-content: start; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.side .brand, .side-foot { flex: none; }
+@media (max-height: 760px) and (min-width: 761px) { .side { gap: 14px; padding-block: 14px; } .side nav { gap: 1px; } .side nav a { padding-block: 6px; } }
 .nav-pill { position: absolute; top: 0; left: 0; width: 0; height: 0; background: #ede8f5; border-radius: 99px; pointer-events: none; }
 /* until the highlight is placed, the current item carries its own colour */
 .nav-pill:not(.ready) ~ a[aria-current="page"] { background: #ede8f5; }
@@ -14,8 +16,15 @@ body { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .side nav a:hover .ic { scale: 1.18; rotate: -8deg; }
 .side nav a[aria-current="page"] .ic { scale: 1.1; }
 .ic { flex: none; width: 1.2em; height: 1.2em; }
-.side-foot { margin-top: auto; padding: 14px; background: var(--cream); border-radius: var(--r-m); font-size: .85rem; display: grid; gap: 8px; }
-.side-foot b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-foot { margin-top: auto; font-size: .85rem; }
+.me { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 14px; text-align: left; font: inherit; color: var(--ink); background: var(--cream); border: 0; border-radius: var(--r-m); cursor: pointer; transition: background-color .2s; }
+.me:hover { background: #ede8f5; }
+.me > span { display: grid; gap: 4px; min-width: 0; }
+.me b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me .ic { rotate: -90deg; transition: rotate .3s var(--spring); }
+.me-menu { position: fixed; inset: auto auto 100px 14px; width: 208px; margin: 0; padding: 12px; gap: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow); }
+.me-menu:popover-open { display: grid; animation: pop .3s var(--spring) both; }
+.me-menu p { font-size: .8rem; overflow-wrap: anywhere; }
 
 #view { min-width: 0; padding: 34px clamp(16px, 4vw, 48px) 90px; max-width: 1180px; width: 100%; outline: none; }
 /* Arriving on a screen, blocks come in one after another. Redraws stay still. */

@@ -53,7 +53,16 @@ if (config.invite) $("invite").dataset.needed = "1";
 if (config.signIn === "workos") {
   form.hidden = true;
   $("sso").hidden = false;
-  $("ssoInviteRow").hidden = !config.invite;
+  // Someone with an account just presses Continue. The code box is for those making one.
+  const asking = new URLSearchParams(location.search);
+  const creating = asking.get("mode") === "signup" || asking.get("error") === "invite";
+  $("ssoInviteRow").hidden = !(config.invite && creating);
+  $("ssoNew").hidden = !(config.invite && !creating);
+  $("ssoNew").onclick = () => {
+    $("ssoInviteRow").hidden = false;
+    $("ssoNew").hidden = true;
+    $("ssoInvite").focus();
+  };
   // A link rather than a form: the page's security rules stop a form being redirected to another site.
   $("ssoInvite").oninput = () => ($("workos").href = `/auth/workos?${new URLSearchParams({ invite: $("ssoInvite").value })}`);
   document.querySelector(".tabs").hidden = true;

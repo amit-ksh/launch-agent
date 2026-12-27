@@ -31,8 +31,9 @@
       <h1 id="title">Welcome back</h1>
       <p class="error" id="error" role="alert" hidden></p>
       <div id="sso" hidden>
-        <label id="ssoInviteRow" hidden>Invite code, only the first time <input id="ssoInvite" autocomplete="off"></label>
+        <label id="ssoInviteRow" hidden>Invite code, for new accounts only <input id="ssoInvite" autocomplete="off"></label>
         <a class="btn tang wide" id="workos" href="/auth/workos">Continue</a>
+        <button type="button" class="textlink" id="ssoNew" hidden>New here? Enter your invite code</button>
       </div>
       <form id="form">
         <label class="signup">Your name <input name="name" autocomplete="name" maxlength="60" placeholder="Optional"></label>

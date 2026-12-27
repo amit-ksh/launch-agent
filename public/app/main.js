@@ -1,4 +1,4 @@
-import { $, api, el, toast } from "./core.js";
+import { $, api, button, el, icon, link, signOut, toast } from "./core.js";
 import { home } from "./home.js";
 import { launch } from "./launch.js";
 import { videos } from "./videos.js";
@@ -126,10 +126,18 @@ async function route({ keepScroll = false, quiet = false } = {}) {
 export async function refreshMe() {
   state.me = await api("/api/me");
   const { user, plan } = state.me;
-  $("#sideFoot").replaceChildren(
-    el("b", { textContent: user.name }),
-    el("span", { textContent: plan === "open" ? "Early access: all features" : `${plan[0].toUpperCase()}${plan.slice(1)} plan` }),
-  );
+  // The browser opens and closes the menu: a click outside or Escape shuts it.
+  const menu = el("div", { id: "me-menu", className: "me-menu" },
+    el("p", { className: "muted", textContent: user.email }),
+    link("Account and plan", "#/account", "btn ghost small"),
+    button("Sign out", signOut, "btn small"));
+  menu.setAttribute("popover", "");
+  menu.addEventListener("click", (event) => event.target.closest("a") && menu.hidePopover());
+  const me = el("button", { type: "button", className: "me" },
+    el("span", {}, el("b", { textContent: user.name }), el("small", { textContent: plan === "open" ? "Early access: all features" : `${plan[0].toUpperCase()}${plan.slice(1)} plan` })),
+    icon("right"));
+  me.setAttribute("popovertarget", "me-menu");
+  $("#sideFoot").replaceChildren(me, menu);
 }
 
 [state.config] = await Promise.all([api("/api/config"), refreshMe()]);

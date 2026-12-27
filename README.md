@@ -65,7 +65,7 @@ The quick way is `bash scripts/deploy-sprite.sh` (see the top of the script). It
 
 Tested: the automated tests; a real analysis, kit, comment sorting, ideas and weekly plan against a public repo on Nebius (GLM-5.4 and gpt-oss-120b); the same plus a video through the Claude Code provider; the screens in a browser at desktop and phone sizes.
 
-Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
+Also tested: publishing a video to YouTube and a text post to Reddit through Composio, Reddit comment reading, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
 
 The app now uses GLM-5.4 (writing) and GLM-5.3 Flash (sorting) on Fireworks. On Fireworks only comment sorting and a weekly plan have been run so far.
 
@@ -73,7 +73,7 @@ Post ideas were written by GLM-5.4 on Nebius from a saved analysis, and the slid
 
 The week, TikTok, results, remake and recording demos pass tests with stand-ins; recording demos and the new screens were also checked locally in a browser with a generated clip.
 
-Not tested against the real service: the Claude API and connector route, WorkOS, publishing to X, LinkedIn, Reddit, YouTube, Instagram or TikTok (slides included), reading YouTube or Instagram comments, and reading post results through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
+Not tested against the real service: the Claude API and connector route, WorkOS, publishing to X, LinkedIn, Instagram or TikTok (slides included), reading YouTube or Instagram comments, and reading post results through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.
 
 ## Safety
 

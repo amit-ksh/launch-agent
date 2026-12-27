@@ -1,4 +1,4 @@
-import { api, ask, button, chip, copy, el, empty, external, field, head, link, sticker, tabs, toast, withIcon } from "./core.js";
+import { api, appIcon, appIn, ask, button, chip, copy, el, empty, external, field, head, link, sticker, tabs, toast, withIcon } from "./core.js";
 
 const busy = (run) => run.status === "analyzing" || run.status === "writing";
 
@@ -145,7 +145,7 @@ function kit(ctx, run) {
       }
     };
     return el("section", { className: "card draft stack" },
-      el("div", { className: "row between" }, el("h3", { textContent: title }), el("div", { className: "row" }, ...actions, button("Copy", () => copy(area.value), "btn ghost small"))),
+      el("div", { className: "row between" }, el("h3", {}, appIn(title) ? [appIcon(appIn(title)), " "] : null, title), el("div", { className: "row" }, ...actions, button("Copy", () => copy(area.value), "btn ghost small"))),
       area);
   };
   const warnBox = el("div", {}, (run.kitWarnings ?? []).map((w) => el("p", { className: "warn", textContent: w })));

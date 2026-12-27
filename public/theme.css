@@ -71,3 +71,14 @@ label { font-weight: 700; font-size: 0.9rem; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* App marks: a tile in the app's own colour */
+.app { display: inline-grid; place-items: center; flex: none; width: 1.4em; height: 1.4em; border-radius: .38em; color: #fff; background: #181717; vertical-align: -.3em; }
+.app svg { width: 68%; height: 68%; fill: currentColor; }
+.app.instagram { background: linear-gradient(45deg, #f58529, #dd2a7b 55%, #8134af); }
+.app.tiktok { background: #010101; }
+.app.youtube { background: #ff0000; }
+.app.reddit { background: #ff4500; }
+.app.linkedin { background: #0a66c2; }
+.app.x { background: #000; }
+.app.indiehackers { background: #0e2439; }

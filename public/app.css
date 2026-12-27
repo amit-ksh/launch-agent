@@ -313,3 +313,14 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 18px 0
 
 .remake summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .remake > .stack { margin-top: 8px; }
+
+/* App marks in the dashboard */
+.chip .app { width: 1.35em; height: 1.35em; margin-left: -5px; }
+.btn .app { width: 1.5em; height: 1.5em; }
+.connection > .app { width: 40px; height: 40px; border-radius: 12px; }
+.connection > div { flex: 1; }
+.picker { display: flex; align-items: center; gap: 10px; }
+.picker .app { width: 38px; height: 38px; border-radius: 11px; }
+.pick { display: inline-flex; }
+.cal em .app { width: 16px; height: 16px; border-radius: 5px; vertical-align: top; }
+#dialogTitle .app { width: 1.2em; height: 1.2em; }

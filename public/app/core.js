@@ -44,14 +44,40 @@ const ICONS = {
   "Download for TikTok": "download", "Download for Instagram": "download", "Copy caption": "copy",
   "GitHub issue": "external", "Remove": "trash", "Go to inbox": "inbox", "Unlock the kit": "arrow", "Buy kit": "card", "Choose Pro": "card", "Choose Studio": "card",
 };
+// Wherever an app is named, its mark goes with it.
+const APP_NAMES = { instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube", reddit: "Reddit", linkedin: "LinkedIn", indiehackers: "Indie Hackers", github: "GitHub", x: "X" };
+
+/** The app a label names first, if it names one */
+export function appIn(text) {
+  const found = Object.entries(APP_NAMES)
+    .map(([id, name]) => [id, new RegExp(`\\b${name}\\b`).exec(String(text))?.index])
+    .filter(([, at]) => at !== undefined)
+    .sort((a, b) => a[1] - b[1]);
+  return found[0]?.[0];
+}
+
+export function appIcon(id) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `/brands.svg#${id}`);
+  svg.append(use);
+  return el("span", { className: `app ${id}`, "aria-hidden": "true" }, svg);
+}
+
 export const withIcon = (node, label) => {
+  const app = appIn(label);
+  if (app) {
+    node.prepend(appIcon(app));
+    return node;
+  }
   const name = ICONS[label] ?? (label.startsWith("Open ") ? "external" : undefined);
   if (name) node.prepend(icon(name));
   return node;
 };
 
 export function toast(message, bad = false) {
-  const node = el("div", { className: `toast-item${bad ? " bad" : ""}` }, icon(bad ? "alert" : "check"), el("span", { textContent: message }));
+  const app = !bad && appIn(message);
+  const node = el("div", { className: `toast-item${bad ? " bad" : ""}` }, app ? appIcon(app) : icon(bad ? "alert" : "check"), el("span", { textContent: message }));
   $("#toasts").append(node);
   setTimeout(() => {
     node.classList.add("leaving");
@@ -112,12 +138,13 @@ export function button(label, task, className = "btn") {
   return node;
 }
 
-export const field = (label, control) => el("label", { className: "field" }, label, control);
+export const field = (label, control) => el("label", { className: "field" }, appIn(label) ? el("span", {}, appIcon(appIn(label)), ` ${label}`) : label, control);
 
 /** Resolves to the field values, or null if cancelled */
 export function ask({ title, text = "", fields = [], yes = "OK" }) {
   const dialog = $("#dialog");
   $("#dialogTitle").textContent = title;
+  if (appIn(title)) $("#dialogTitle").prepend(appIcon(appIn(title)), " ");
   $("#dialogText").textContent = text;
   $("#dialogText").hidden = !text;
   const inputs = fields.map(({ name, label, options, value, ...props }) => ({
@@ -155,7 +182,7 @@ export const empty = (art, title, text, ...actions) =>
 
 export const link = (text, href, className = "btn ghost") => withIcon(el("a", { className, textContent: text, href }), text);
 export const external = (text, href, className = "btn ghost") => withIcon(el("a", { className, textContent: text, href, target: "_blank", rel: "noopener noreferrer" }), text);
-export const chip = (text, tone = "") => el("span", { className: `chip ${tone}`, textContent: text });
+export const chip = (text, tone = "") => el("span", { className: `chip ${tone}` }, appIn(text) ? appIcon(appIn(text)) : null, String(text));
 
 export function tabs(options, current, onPick) {
   return el("div", { className: "tabs" }, options.map(([value, label]) =>

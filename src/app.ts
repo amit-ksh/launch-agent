@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAuth } from "./auth.ts";
@@ -10,6 +10,7 @@ import { createServer, HttpError, rateLimiter, Router, sendFile, type Ctx } from
 import { parsePublicUrl } from "./net/guard.ts";
 import { analyze, writeKit, type Deps } from "./pipeline.ts";
 import { composioUser, type ComposioApp } from "./composio.ts";
+import { containerOf, renderDemo } from "./demo.ts";
 import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PRIVACY, PROVIDERS, redditPostId, REPLIES, type Channel, type Provider, type Token } from "./social.ts";
 import { cleanSlides, FORMATS, keptClaims, LOOKS, MAX_CAPTION, MIN_SLIDES, renderSlides, slideFile, SIZES, writeIdeas, type Look, type Size } from "./slides.ts";
 import { bestFormats, listResults, providerName, saveResult } from "./results.ts";
@@ -34,6 +35,7 @@ export interface AppDeps {
   render?: typeof renderVideo;
   renderSlides?: typeof renderSlides;
   slidesVideo?: typeof slidesVideo;
+  renderDemo?: typeof renderDemo;
   speak?: Speak;
   fetchImpl?: typeof fetch;
 }
@@ -59,6 +61,7 @@ export function createApp(config: Config, deps: AppDeps) {
   const render = deps.render ?? renderVideo;
   const drawSlides = deps.renderSlides ?? renderSlides;
   const toVideo = deps.slidesVideo ?? slidesVideo;
+  const makeDemo = deps.renderDemo ?? renderDemo;
   const router = new Router();
 
   // Long jobs: one per id, a few at a time, at most one per user.
@@ -347,6 +350,60 @@ export function createApp(config: Config, deps: AppDeps) {
     );
     ctx.json({ id }, 202);
   });
+
+  // A screen recording becomes a vertical demo. The upload itself is deleted once it has been used.
+  router.add("POST", "/api/recordings", async (ctx) => {
+    const run = loadRun(ctx.user.id, String(ctx.url.searchParams.get("runId") ?? ""));
+    if (!run.profile) throw new HttpError(409, "Analyze the product first");
+    const voice = ctx.url.searchParams.get("voice") === "1";
+    if (voice && !speak) throw new HttpError(400, "Voiceover needs a Deepgram key on the server");
+    const hook = (ctx.url.searchParams.get("hook") ?? "").replace(/\s+/g, " ").trim().slice(0, 70) || run.profile.name;
+    const id = randomUUID();
+    begin(id, ctx.user.id);
+    const source = path.join(videoDir(id), "upload");
+    let container: "mov" | "matroska";
+    try {
+      billing.spend(ctx.user.id, "video", billing.boughtKit(ctx.user.id, run.repo) ? 1 : 0);
+      try {
+        await mkdir(videoDir(id), { recursive: true });
+        await ctx.save(source);
+        const file = await open(source);
+        const head = Buffer.alloc(16);
+        await file.read(head, 0, 16, 0).finally(() => file.close());
+        const found = containerOf(head);
+        if (!found) throw new HttpError(400, "Upload an MP4, MOV or WebM recording");
+        container = found;
+      } catch (error) {
+        billing.refund(ctx.user.id, "video");
+        await rm(videoDir(id), { recursive: true, force: true });
+        throw error;
+      }
+    } catch (error) {
+      active.delete(id);
+      throw error;
+    }
+    db.run("INSERT INTO videos (id, user_id, run_id, format, status, step, voice, created_at) VALUES (?, ?, ?, 'demo', 'rendering', 'Starting', ?, ?)", id, ctx.user.id, run.id, voice ? 1 : 0, now());
+    const lines = keptClaims(run).slice(0, 4).map((claim) => (claim.text.length > 90 ? `${claim.text.slice(0, 89).replace(/\s+\S*$/, "")}…` : claim.text));
+    background(
+      id,
+      async () => {
+        try {
+          const { seconds } = await makeDemo({
+            source, container, outDir: videoDir(id), hook, lines, address: run.appUrl.replace(/^https?:\/\//, "").replace(/\/$/, ""), speak: voice ? speak : undefined,
+            onStep: (step) => void db.run("UPDATE videos SET step = ? WHERE id = ?", step, id),
+          });
+          db.run("UPDATE videos SET status = 'ready', step = 'Ready', seconds = ? WHERE id = ?", seconds, id);
+        } finally {
+          await rm(source, { force: true });
+        }
+      },
+      (error) => {
+        billing.refund(ctx.user.id, "video");
+        db.run("UPDATE videos SET status = 'failed', step = 'Failed', error = ? WHERE id = ?", error.message.startsWith("ffmpeg failed") ? "That recording could not be read. Try an MP4" : error.message, id);
+      },
+    );
+    ctx.json({ id }, 202);
+  }, { accept: /^(video\/|application\/octet-stream)/, maxBytes: 80_000_000 });
 
   router.add("GET", "/api/videos/:id/video.mp4", async (ctx) => {
     const video = loadVideo(ctx);

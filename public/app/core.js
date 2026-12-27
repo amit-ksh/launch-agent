@@ -39,7 +39,7 @@ const ICONS = {
   "Check the numbers": "refresh", "Add numbers": "edit", "Plan my week": "spark", "Fill my week": "spark", "Approve all": "check", "Skip": "right", "Undo": "refresh", "Plan again": "refresh", "Add comments": "plus", "Fetch replies": "refresh", "Fetch from YouTube": "video", "Sort and draft replies": "spark", "Turn into ideas": "bulb",
   "Create link": "link", "Send reply": "reply", "Connect": "link", "Disconnect": "logout", "Sign out": "logout", "Download my data": "download", "Manage billing": "card",
   "Start": "arrow", "See plans": "arrow", "All analyses": "left", "View post": "external", "Start with your repo": "rocket",
-  "Copy fix": "copy", "Check claims": "check", "Send to Posts": "send", "Download all": "download", "Download": "download", "Captions": "download", "Make a video": "video", "Make video": "video",
+  "Copy fix": "copy", "Check claims": "check", "Send to Posts": "send", "Download all": "download", "Download": "download", "Captions": "download", "Make a video": "video", "Make demo from recording": "video", "Make video": "video",
   "Get ideas": "spark", "Get more ideas": "spark", "Edit and make": "edit", "Make slideshow": "slides", "Make slides": "slides", "Add a slide": "plus", "Add a picture": "plus", "All ideas": "left",
   "Download for TikTok": "download", "Download for Instagram": "download", "Copy caption": "copy",
   "GitHub issue": "external", "Remove": "trash", "Go to inbox": "inbox", "Unlock the kit": "arrow", "Buy kit": "card", "Choose Pro": "card", "Choose Studio": "card",

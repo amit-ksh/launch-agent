@@ -1,5 +1,29 @@
 import { api, ask, button, chip, el, empty, external, field, head, link, sticker, toast } from "./core.js";
 
+/** Upload a screen recording and get it back with a hook and captions */
+function recording(ctx, usable) {
+  const product = el("select", {}, usable.map((r) => el("option", { value: r.id, textContent: r.name ?? r.repo })));
+  const file = el("input", { type: "file", accept: "video/mp4,video/quicktime,video/webm" });
+  const hook = el("input", { maxLength: 70, placeholder: "For example: Stop guessing where your time went" });
+  const voice = el("input", { type: "checkbox", disabled: !ctx.state.config.voice });
+  const send = button("Make demo from recording", async () => {
+    const [chosen] = file.files;
+    if (!chosen) return toast("Choose a recording first", true);
+    if (chosen.size > 80_000_000) return toast("Keep it under 80 MB. A minute is plenty", true);
+    toast("Uploading your recording");
+    const query = new URLSearchParams({ runId: product.value, hook: hook.value, voice: voice.checked ? "1" : "0" });
+    const res = await fetch(`/api/recordings?${query}`, { method: "POST", headers: { "content-type": chosen.type || "application/octet-stream" }, body: chosen });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "The upload did not work");
+    ctx.reload();
+  }, "btn tang");
+  return el("section", { className: "card stack" },
+    el("h2", { textContent: "Use a screen recording" }),
+    el("p", { textContent: "Record your app, up to a minute. It comes back vertical, with your hook on top and your checked claims as captions." }),
+    el("div", { className: "formrow" }, field("Product", product), field("Recording (MP4, MOV or WebM)", file)),
+    field("Hook", hook),
+    el("div", { className: "row between" }, el("label", { className: "check" }, voice, ctx.state.config.voice ? "Add a voiceover" : "Voiceover needs a Deepgram key on the server"), send));
+}
+
 export async function videos(ctx) {
   const [list, runs, connections] = await Promise.all([api("/api/videos"), api("/api/runs"), api("/api/connections")]);
   const connected = (provider) => connections.some((c) => c.provider === provider && c.label);
@@ -61,7 +85,7 @@ export async function videos(ctx) {
         : null,
     ];
     return el("article", { className: "card stack" },
-      el("div", { className: "row between" }, el("h3", { textContent: run?.name ?? "Video" }), chip(video.format === "tall" ? "Vertical" : "Landscape", "sky")),
+      el("div", { className: "row between" }, el("h3", { textContent: run?.name ?? "Video" }), chip({ tall: "Vertical", demo: "Screen demo" }[video.format] ?? "Landscape", "sky")),
       video.status === "ready" ? el("video", { src: `${base}/video.mp4`, controls: true, preload: "metadata", playsInline: true }) : null,
       video.status === "rendering" ? el("div", { className: "progress-card" }, sticker("play"), el("p", { textContent: video.step })) : null,
       video.status === "failed" ? el("p", { className: "bad", textContent: video.error ?? "That did not work" }) : null,
@@ -72,5 +96,5 @@ export async function videos(ctx) {
       video.posts?.length ? el("div", { className: "row" }, video.posts.map((p) => external(`Open ${{ youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" }[p.provider]}`, p.url, "btn ghost small"))) : null);
   });
 
-  return [head("Videos", "A demo video without recording your screen."), form, cards.length ? el("div", { className: "grid" }, cards) : null];
+  return [head("Videos", "A demo from your screenshots, or from a recording of your app."), form, usable.length ? recording(ctx, usable) : null, cards.length ? el("div", { className: "grid" }, cards) : null];
 }

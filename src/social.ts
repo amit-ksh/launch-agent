@@ -180,9 +180,10 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     const via = composioFor(token);
     const account = token.composio!;
     if (provider === "youtube") {
-      const file = await via.upload("youtube", "YOUTUBE_UPLOAD_VIDEO", "launch-demo.mp4", "video/mp4", video.data);
-      const data = await via.execute(userId, account, "YOUTUBE_UPLOAD_VIDEO", {
-        title: video.title, description: video.description, tags: [], categoryId: "28", privacyStatus: video.privacy, videoFilePath: file,
+      // One request for the file and its details. The two-step upload action left YouTube unable to process the video.
+      const file = await via.upload("youtube", "YOUTUBE_MULTIPART_UPLOAD_VIDEO", "launch-demo.mp4", "video/mp4", video.data);
+      const data = await via.execute(userId, account, "YOUTUBE_MULTIPART_UPLOAD_VIDEO", {
+        title: video.title, description: video.description, tags: [], categoryId: "28", privacyStatus: video.privacy, videoFile: file,
       }, 300_000);
       const id = String(data.response_data?.id ?? data.video?.id ?? data.id ?? "");
       if (!id) throw new Error("YouTube did not confirm the upload. Check your channel before trying again");

@@ -20,6 +20,16 @@ export async function checkPassword(password: string, stored: string): Promise<b
   return timingSafeEqual(actual, Buffer.from(hash, "hex"));
 }
 
+/** The session id inside a WorkOS access token. The token came straight from WorkOS, so it is only read. */
+function workosSession(token: string | undefined): string | null {
+  try {
+    const sid = JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8")).sid;
+    return typeof sid === "string" && /^[\w-]{1,100}$/.test(sid) ? sid : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fetch) {
   const secure = config.publicUrl.startsWith("https:") ? "; Secure" : "";
   const attempts = rateLimiter(10, 10 * 60_000);
@@ -27,10 +37,11 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
   // Also per account, because the client address can be spoofed behind some proxies.
   const perAccount = rateLimiter(30, 10 * 60_000);
 
-  function startSession(ctx: Ctx, userId: string) {
+  /** `sso` is WorkOS's own session, kept so that signing out can end it too */
+  function startSession(ctx: Ctx, userId: string, sso: string | null = null) {
     const token = randomBytes(32).toString("base64url");
     db.run("DELETE FROM sessions WHERE expires < ?", Date.now());
-    db.run("INSERT INTO sessions (hash, user_id, expires) VALUES (?, ?, ?)", sha(token), userId, Date.now() + MONTH);
+    db.run("INSERT INTO sessions (hash, user_id, expires, sso) VALUES (?, ?, ?, ?)", sha(token), userId, Date.now() + MONTH, sso);
     ctx.res.setHeader("set-cookie", `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MONTH / 1000}${secure}`);
   }
 
@@ -83,9 +94,11 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
 
     router.add("POST", "/api/auth/logout", (ctx) => {
       const token = cookie(ctx.req, "sid");
+      const sso = token ? db.get<{ sso: string | null }>("SELECT sso FROM sessions WHERE hash = ?", sha(token))?.sso : null;
       if (token) db.run("DELETE FROM sessions WHERE hash = ?", sha(token));
       ctx.res.setHeader("set-cookie", `sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
-      return { ok: true };
+      // Without this, WorkOS still knows the browser and "Continue" signs straight back in.
+      return { ok: true, next: sso ? `https://api.workos.com/user_management/sessions/logout?${new URLSearchParams({ session_id: sso })}` : "/" };
     }, { open: true });
 
     if (!config.workos) return;
@@ -112,7 +125,7 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
         signal: AbortSignal.timeout(20_000),
       });
       if (!res.ok) return ctx.redirect("/login?error=failed");
-      const { user } = (await res.json()) as { user: { id: string; email: string; email_verified?: boolean; first_name?: string } };
+      const { user, access_token } = (await res.json()) as { user: { id: string; email: string; email_verified?: boolean; first_name?: string }; access_token?: string };
       const email = user.email.toLowerCase();
       let row = db.get<{ id: string }>("SELECT id FROM users WHERE workos_id = ?", user.id);
       if (!row) {
@@ -127,7 +140,7 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
           db.run("INSERT INTO users (id, email, name, workos_id, created_at) VALUES (?, ?, ?, ?, ?)", row.id, email, user.first_name || email.split("@")[0], user.id, now());
         }
       }
-      startSession(ctx, row.id);
+      startSession(ctx, row.id, workosSession(access_token));
       ctx.redirect("/app");
     }, { open: true });
   }

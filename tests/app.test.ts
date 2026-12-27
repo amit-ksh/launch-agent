@@ -58,7 +58,7 @@ let composioReply: ((url: string, body: any, method: string) => Response) | unde
 const fetchImpl = (async (input: any, init?: any) => {
   const url = String(input);
   sent.push({ url, body: String(init?.body ?? "") });
-  if (workosUser && url === "https://api.workos.com/user_management/authenticate") return Response.json({ user: workosUser });
+  if (workosUser && url === "https://api.workos.com/user_management/authenticate") return Response.json({ user: workosUser, access_token: `h.${Buffer.from(JSON.stringify({ sid: "session_01" })).toString("base64url")}.s` });
   if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, typeof init?.body === "string" ? JSON.parse(init.body) : init?.body, String(init?.method ?? "GET"));
   if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "tok", refresh_token: "ref", expires_in: 7200 });
   if (url.endsWith("/users/me")) return Response.json({ data: { id: "42", username: "dev" } });
@@ -802,11 +802,13 @@ test("X stays off with keys alone, until it is switched on", () => {
 
 test("a new WorkOS account needs the invite code; an existing one does not", () =>
   withApp({ WORKOS_API_KEY: "wk", WORKOS_CLIENT_ID: "client_1", INVITE_CODE: "let me in", PUBLIC_URL: "http://localhost" }, async (app, _user, base) => {
+    let session = "";
     const signIn = async (invite: string) => {
       const start = await fetch(`${base}/auth/workos?invite=${encodeURIComponent(invite)}`, { redirect: "manual" });
       const cookie = start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
       const state = new URL(start.headers.get("location")!).searchParams.get("state");
       const back = await fetch(`${base}/auth/workos/callback?code=abc&state=${state}`, { redirect: "manual", headers: { cookie } });
+      session = back.headers.getSetCookie().find((c) => c.startsWith("sid="))?.split(";")[0] ?? session;
       return back.headers.get("location");
     };
     workosUser = { id: "user_1", email: "New@example.com", email_verified: true, first_name: "Sam" };
@@ -820,6 +822,8 @@ test("a new WorkOS account needs the invite code; an existing one does not", () 
       app.db.run("INSERT INTO users (id, email, name, pass, created_at) VALUES ('old', 'old@example.com', 'Old', 'x:y', ?)", new Date().toISOString());
       workosUser = { id: "user_2", email: "old@example.com", email_verified: true };
       assert.equal(await signIn(""), "/app", "a password account moves over by its verified address");
+      const out = await fetch(`${base}/api/auth/logout`, { method: "POST", headers: { "content-type": "application/json", cookie: session }, body: "{}" });
+      assert.equal((await out.json()).next, "https://api.workos.com/user_management/sessions/logout?session_id=session_01");
     } finally {
       workosUser = undefined;
     }

@@ -38,6 +38,7 @@ const ADDED: [string, string, string][] = [
   ["slideshows", "publish_at", "INTEGER"],
   ["slideshows", "publish_to", "TEXT"],
   ["slideshows", "publish_error", "TEXT"],
+  ["sessions", "sso", "TEXT"],
 ];
 
 type Value = string | number | null;

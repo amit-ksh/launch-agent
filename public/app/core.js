@@ -37,7 +37,7 @@ const ICONS = {
   "Copy": "copy", "Copy reply": "copy", "Copy snippet": "copy", "Delete": "trash", "Delete account": "trash", "Edit": "edit", "Save": "check", "Save draft": "plus", "Save as draft": "plus",
   "Approve": "check", "Approve for later": "clock", "Change time": "clock", "Publish now": "send", "Publish to Reddit": "send", "Publish to YouTube": "send", "Publish to Instagram": "send", "Publish to TikTok": "send", "Send to TikTok": "send", "Mark as posted": "check", "Mark done": "check",
   "Check the numbers": "refresh", "Add numbers": "edit", "Plan my week": "spark", "Fill my week": "spark", "Approve all": "check", "Skip": "right", "Undo": "refresh", "Plan again": "refresh", "Add comments": "plus", "Fetch replies": "refresh", "Fetch from YouTube": "video", "Sort and draft replies": "spark", "Turn into ideas": "bulb",
-  "Create link": "link", "Send reply": "reply", "Connect": "link", "Disconnect": "logout", "Sign out": "logout", "Download my data": "download", "Manage billing": "card",
+  "Create link": "link", "Send reply": "reply", "Connect": "link", "Disconnect": "logout", "Sign out": "logout", "Download my data": "download", "Manage billing": "card", "Account and plan": "user",
   "Start": "arrow", "See plans": "arrow", "All analyses": "left", "View post": "external", "Start with your repo": "rocket",
   "Copy fix": "copy", "Check claims": "check", "Send to Posts": "send", "Download all": "download", "Download": "download", "Captions": "download", "Make a video": "video", "Make demo from recording": "video", "Make video": "video",
   "Remake it": "refresh", "Get ideas": "spark", "Get more ideas": "spark", "Edit and make": "edit", "Make slideshow": "slides", "Make slides": "slides", "Add a slide": "plus", "Add a picture": "plus", "All ideas": "left",
@@ -204,6 +204,11 @@ export function working(title, note, { steps, at = 0, percent } = {}) {
     el("div", { className: "working-head" }, inStep(el("span", { className: "spinner", "aria-hidden": "true" }), 900),
       el("div", {}, el("h3", { textContent: title }), note ? el("p", { className: "muted", textContent: note }) : null)),
     track);
+}
+
+export async function signOut() {
+  const { next } = await api("/api/auth/logout", { method: "POST" });
+  location.href = next ?? "/";
 }
 
 export const head = (title, text, ...actions) =>

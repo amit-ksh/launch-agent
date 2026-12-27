@@ -174,6 +174,38 @@ export async function copy(text) {
   }
 }
 
+/** Keeps a looping animation where it was, although the screen is redrawn while we wait */
+const inStep = (node, period) => {
+  node.style.animationDelay = `-${Date.now() % period}ms`;
+  return node;
+};
+
+/**
+ * A job in progress. With `steps` it shows where the job is; with `percent`, how far; otherwise
+ * a bar that just keeps moving.
+ */
+export function working(title, note, { steps, at = 0, percent } = {}) {
+  const bar = (state) => {
+    const fill = el("i");
+    if (state === "now") inStep(fill, 1600);
+    return el("span", { className: `track ${state}` }, fill);
+  };
+  let track;
+  if (steps) {
+    track = el("ol", { className: "stages" }, steps.map((name, i) => {
+      const state = i < at ? "done" : i === at ? "now" : "later";
+      return el("li", { className: state, "aria-current": i === at ? "step" : undefined }, bar(state), el("span", {}, i < at ? icon("check") : null, name));
+    }));
+  } else if (percent !== undefined) {
+    track = bar("part");
+    track.firstChild.style.width = `${percent}%`;
+  } else track = bar("now");
+  return el("div", { className: "working", role: "status" },
+    el("div", { className: "working-head" }, inStep(el("span", { className: "spinner", "aria-hidden": "true" }), 900),
+      el("div", {}, el("h3", { textContent: title }), note ? el("p", { className: "muted", textContent: note }) : null)),
+    track);
+}
+
 export const head = (title, text, ...actions) =>
   el("header", { className: "head" }, el("div", {}, el("h1", { textContent: title }), text ? el("p", { textContent: text }) : null), el("div", { className: "row" }, ...actions));
 

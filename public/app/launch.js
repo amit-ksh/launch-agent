@@ -1,6 +1,8 @@
-import { api, appIcon, appIn, ask, button, chip, copy, el, empty, external, field, head, link, sticker, tabs, toast, withIcon } from "./core.js";
+import { api, appIcon, appIn, ask, button, chip, copy, el, empty, external, field, head, link, tabs, toast, withIcon, working } from "./core.js";
 
 const busy = (run) => run.status === "analyzing" || run.status === "writing";
+// The steps an analysis reports, in order
+const STAGES = ["Reading the repo", "Opening the app", "Taking screenshots", "Writing the product profile"];
 
 export async function launch(ctx) {
   return ctx.id ? detail(ctx) : list(ctx);
@@ -67,18 +69,18 @@ async function detail(ctx) {
     toast("Deleted");
     location.hash = "#/launch";
   }, "btn ghost");
-  const header = head(run.profile?.name ?? run.repo, run.profile?.oneLiner ?? run.repo, link("All analyses", "#/launch"), remove);
+  const header = head(run.profile?.name ?? run.repo, run.profile?.oneLiner ?? run.appUrl, link("All analyses", "#/launch"), remove);
 
-  const working = busy(run)
-    ? el("section", { className: "card plum progress-card" }, sticker("mark"), el("div", {}, el("h3", { textContent: run.step }), el("p", { className: "muted", textContent: "You can leave this page. It carries on." })))
-    : null;
+  const progress = !busy(run) ? null : el("section", { className: "card" }, run.status === "analyzing"
+    ? working(run.step === "Starting" ? STAGES[0] : run.step, "Usually under two minutes. You can leave this page.", { steps: STAGES, at: Math.max(0, STAGES.indexOf(run.step)) })
+    : working(run.step, "About a minute. You can leave this page."));
   const error = run.error ? el("p", { className: "warn", textContent: run.error }) : null;
-  if (!run.profile) return [header, working, error];
+  if (!run.profile) return [header, progress, error];
 
   const tab = ctx.query.get("tab") ?? (run.kit ? "kit" : "review");
   const pick = (value) => (location.hash = `#/launch/${run.id}?tab=${value}`);
   const body = tab === "claims" ? claims(ctx, run) : tab === "kit" ? kit(ctx, run) : review(run, pick);
-  return [header, working, error, tabs([["review", "Page review"], ["claims", `Claims (${run.profile.claims.length})`], ["kit", "Launch kit"]], tab, pick), el("div", {}, body)];
+  return [header, progress, error, tabs([["review", "Page review"], ["claims", `Claims (${run.profile.claims.length})`], ["kit", "Launch kit"]], tab, pick), el("div", {}, body)];
 }
 
 function review(run, pick) {

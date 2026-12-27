@@ -1,4 +1,4 @@
-import { api, ask, button, chip, copy, el, empty, external, field, head, link, sticker, toast } from "./core.js";
+import { api, ask, button, chip, copy, el, empty, external, field, head, link, toast, working } from "./core.js";
 
 const FORMATS = { pov: ["POV", "butter"], finger: ["Put a finger down", "pink"], question: ["Question", "sky"], take: ["Hot take", "tang"], relatable: ["Relatable", "mint"], steps: ["Step by step", "sky"], remix: ["Your example", "butter"] };
 const LOOKS = [["bright", "Bright"], ["paper", "Paper"], ["night", "Night"]];
@@ -163,7 +163,7 @@ function showCard(ctx, show, connections) {
   return el("article", { className: "card stack" },
     el("div", { className: "row between" }, badge(show.format), el("span", { className: "count", textContent: new Date(show.createdAt).toLocaleDateString() })),
     ready ? el("div", { className: "strip slides", tabIndex: 0, role: "group", "aria-label": "Slides, scroll sideways" }, show.slides.map((slide, i) => el("img", { src: `${base}/slide/tall-${i + 1}.jpg`, alt: `Slide ${i + 1}: ${slide.text}`, loading: "lazy" }))) : null,
-    show.status === "rendering" ? el("div", { className: "progress-card" }, sticker("camera"), el("p", { textContent: show.step })) : null,
+    show.status === "rendering" ? working(show.step, "A few seconds") : null,
     show.status === "failed" ? el("p", { className: "bad", textContent: show.error ?? "That did not work" }) : null,
     show.warnings.map((w) => el("p", { className: "warn", textContent: w })),
     ready ? el("p", { className: "caption", textContent: show.caption }) : null,

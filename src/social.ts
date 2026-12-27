@@ -1,15 +1,15 @@
 // Publishing and reading replies. Without app credentials a channel is "manual":
 // the UI opens the site's own compose box and the user posts it.
-// X uses our own developer app. LinkedIn, Reddit, YouTube and Instagram can go through Composio.
+// X uses our own developer app. LinkedIn, Reddit, YouTube, Instagram and TikTok can go through Composio.
 import { createHash, randomBytes } from "node:crypto";
 import { createComposio } from "./composio.ts";
 import type { Config } from "./config.ts";
 
 export const CHANNELS = ["X", "LinkedIn", "Reddit", "Indie Hackers"] as const;
 export type Channel = (typeof CHANNELS)[number];
-export type Provider = "x" | "linkedin" | "reddit" | "youtube" | "instagram";
-export const PROVIDERS: Provider[] = ["x", "linkedin", "reddit", "youtube", "instagram"];
-export type VideoProvider = "youtube" | "instagram";
+export type Provider = "x" | "linkedin" | "reddit" | "youtube" | "instagram" | "tiktok";
+export const PROVIDERS: Provider[] = ["x", "linkedin", "reddit", "youtube", "instagram", "tiktok"];
+export type VideoProvider = "youtube" | "instagram" | "tiktok";
 export const PRIVACY = ["private", "unlisted", "public"] as const;
 /** Where a comment's reply can be sent, and how long each allows it to be */
 export const REPLIES: Record<string, { provider: Provider; limit: number } | undefined> = {
@@ -188,6 +188,17 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
       if (!id) throw new Error("YouTube did not confirm the upload. Check your channel before trying again");
       return { id, url: `https://youtu.be/${id}` };
     }
+    if (provider === "tiktok") {
+      const file = await via.upload("tiktok", "TIKTOK_UPLOAD_VIDEO", "launch.mp4", "video/mp4", video.data);
+      // By default the video waits in the creator's TikTok inbox for them to finish and post. Posting
+      // straight to the profile is limited to "Only me" for apps TikTok has not audited.
+      const data = await via.execute(userId, account, "TIKTOK_UPLOAD_VIDEO", video.privacy === "private"
+        ? { file_to_upload: file, publish: true, privacy_level: "SELF_ONLY", caption: video.description.slice(0, 2200) }
+        : { file_to_upload: file, publish: false }, 300_000);
+      const id = String(data.publish_id ?? data.data?.publish_id ?? data.response_data?.publish_id ?? "");
+      if (!id) throw new Error("TikTok did not confirm the upload. Check the TikTok app before trying again");
+      return { id, url: "https://www.tiktok.com/" };
+    }
     const me = await instagramId(userId, token);
     const file = await via.upload("instagram", "INSTAGRAM_POST_IG_USER_MEDIA", "launch-demo.mp4", "video/mp4", video.data);
     const container = await via.execute(userId, account, "INSTAGRAM_POST_IG_USER_MEDIA", {
@@ -246,6 +257,11 @@ export function createSocial(config: Config, fetchImpl: typeof fetch = fetch) {
     if (provider === "instagram") {
       const me = await composio!.execute(userId, accountId, "INSTAGRAM_GET_USER_INFO", { ig_user_id: "me" }).catch(() => ({}) as any);
       return me.id ? { ...token, accountId: String(me.id), label: me.username ? `@${me.username}` : "Connected" } : token;
+    }
+    if (provider === "tiktok") {
+      const data = await composio!.execute(userId, accountId, "TIKTOK_GET_USER_STATS", { fields: ["open_id", "display_name", "username"] }).catch(() => ({}) as any);
+      const me = data.data?.user ?? data.user ?? data;
+      return { ...token, accountId: me.open_id ? String(me.open_id) : undefined, label: me.username ? `@${me.username}` : String(me.display_name ?? "Connected") };
     }
     if (provider !== "linkedin") return token;
     // The name is only for show, and publishing looks the id up again if this failed.

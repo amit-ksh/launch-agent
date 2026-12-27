@@ -76,6 +76,9 @@ const deps: AppDeps = {
     await writeFile(path.join(outDir, "captions.srt"), "srt");
     return { seconds: 12 };
   },
+  slidesVideo: async (_dir, _count, out) => {
+    await writeFile(out, "slidesmp4");
+  },
   renderSlides: async ({ slides, outDir }) => {
     for (const size of ["tall", "feed"]) for (let i = 0; i < slides.length; i++) await writeFile(path.join(outDir, `${size}-${i + 1}.jpg`), `${size}${i + 1}`);
   },
@@ -641,6 +644,40 @@ test("a reply is sent only for a fetched comment, once, and within the service's
       assert.equal((await a("POST", "/api/comments/i/send")).status, 502);
       fail = false;
       assert.equal((await a("POST", "/api/comments/i/send")).status, 200);
+    } finally {
+      composioReply = undefined;
+    }
+  }));
+
+test("TikTok gets a draft unless posting privately is chosen, for videos and slides", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const me = (await a("GET", "/api/me")).body.user;
+    const run = await analysed(a);
+    const uploads: any[] = [];
+    composioReply = (url, body) => {
+      if (url.endsWith("/files/upload/request")) return Response.json({ key: "files/v.mp4" });
+      if (url.endsWith("/TIKTOK_UPLOAD_VIDEO")) {
+        uploads.push(body.arguments);
+        return Response.json({ successful: true, data: { publish_id: `p${uploads.length}` } });
+      }
+      return new Response("{}", { status: 404 });
+    };
+    try {
+      app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, 'tiktok', '@t', ?, ?)", me.id, app.db.seal({ accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: "ca_t", label: "@t" }), new Date().toISOString());
+      const video = (await a("POST", "/api/videos", { runId: run.id })).body.id;
+      await until(a, "/api/videos", (list) => list[0].status === "ready");
+      assert.equal((await a("POST", `/api/videos/${video}/publish`, { provider: "tiktok", description: "Hi" })).status, 200);
+      assert.equal((await a("POST", `/api/videos/${video}/publish`, { provider: "tiktok", description: "Hi", privacy: "private" })).status, 200);
+      assert.deepEqual(uploads.map((u) => [u.publish, u.privacy_level]), [[false, undefined], [true, "SELF_ONLY"]]);
+
+      await a("POST", "/api/post-ideas", { runId: run.id });
+      const [idea] = (await a("GET", "/api/post-ideas")).body;
+      await a("POST", "/api/slideshows", { ideaId: idea.id });
+      const [show] = await until<any>(a, "/api/slideshows", (list) => list[0].status === "ready");
+      assert.equal((await a("POST", `/api/slideshows/${show.id}/publish`, { provider: "tiktok" })).status, 200);
+      assert.equal(uploads[2].publish, false);
+      assert.deepEqual((await a("GET", "/api/slideshows")).body[0].posts.map((p: any) => p.provider), ["tiktok"]);
     } finally {
       composioReply = undefined;
     }

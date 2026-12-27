@@ -16,7 +16,7 @@ import { parseRepo } from "./sources/github.ts";
 import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
 import type { Idea, Kit, Model, Run, Slide } from "./types.ts";
 import { checkKit, checkSlides } from "./verify.ts";
-import { captions, deepgramSpeaker, renderVideo, type Format, type Speak } from "./video.ts";
+import { captions, deepgramSpeaker, renderVideo, slidesVideo, type Format, type Speak } from "./video.ts";
 import { zip } from "./zip.ts";
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -31,6 +31,7 @@ export interface AppDeps {
   fastModel: Model;
   render?: typeof renderVideo;
   renderSlides?: typeof renderSlides;
+  slidesVideo?: typeof slidesVideo;
   speak?: Speak;
   fetchImpl?: typeof fetch;
 }
@@ -55,6 +56,7 @@ export function createApp(config: Config, deps: AppDeps) {
   const speak = deps.speak ?? (config.deepgram ? deepgramSpeaker(config.deepgram, fetchImpl) : undefined);
   const render = deps.render ?? renderVideo;
   const drawSlides = deps.renderSlides ?? renderSlides;
+  const toVideo = deps.slidesVideo ?? slidesVideo;
   const router = new Router();
 
   // Long jobs: one per id, a few at a time, at most one per user.
@@ -280,15 +282,15 @@ export function createApp(config: Config, deps: AppDeps) {
     const video = loadVideo(ctx);
     if (video.status !== "ready") throw new HttpError(409, "The video is not ready yet");
     const body = await ctx.body();
-    const provider = body.provider === "youtube" || body.provider === "instagram" ? body.provider : undefined;
-    if (!provider) throw new HttpError(400, "Pick YouTube or Instagram");
+    const provider = body.provider === "youtube" || body.provider === "instagram" || body.provider === "tiktok" ? body.provider : undefined;
+    if (!provider) throw new HttpError(400, "Pick YouTube, Instagram or TikTok");
     const held = connection(ctx.user.id, provider);
     if (!held) throw new HttpError(409, "Connect the account first");
     const title = String(body.title ?? "").trim().slice(0, 100);
     if (provider === "youtube" && !title) throw new HttpError(400, "Give the video a title");
     const description = String(body.description ?? "").trim().slice(0, provider === "youtube" ? 5000 : 2200);
-    // Private unless a wider audience was chosen
-    const privacy = PRIVACY.find((p) => p === body.privacy) ?? "private";
+    // Private unless a wider audience was chosen. TikTok's safe choice is its own inbox of drafts.
+    const privacy = provider === "tiktok" ? (body.privacy === "private" ? "private" : "draft") : (PRIVACY.find((p) => p === body.privacy) ?? "private");
     const key = `${video.id}:${provider}`;
     if (sending.has(key)) throw new HttpError(409, "Already publishing this video");
     sending.add(key);
@@ -478,29 +480,43 @@ export function createApp(config: Config, deps: AppDeps) {
     ctx.res.writeHead(200, { "content-type": "application/zip", "content-length": file.length, "cache-control": "private, no-cache", "content-disposition": `attachment; filename="slides-${size}.zip"` });
     ctx.res.end(file);
   });
-  router.add("POST", "/api/slideshows/:id/publish", async (ctx) => {
-    const { row, show } = loadShow(ctx);
-    if (row.status !== "ready") throw new HttpError(409, "The slides are not ready yet");
-    const held = connection(ctx.user.id, "instagram");
-    if (!held) throw new HttpError(409, "Connect Instagram first");
-    const caption = String((await ctx.body()).caption ?? show.caption).trim();
+  /** Sends finished slides: a carousel on Instagram, a short video on TikTok. */
+  async function sendSlides(userId: string, id: string, show: Slideshow, provider: "instagram" | "tiktok", caption: string, mode?: string): Promise<{ url: string }> {
+    const held = connection(userId, provider);
+    if (!held) throw new HttpError(409, `Connect ${provider === "tiktok" ? "TikTok" : "Instagram"} first`);
     if ([...caption].length > MAX_CAPTION) throw new HttpError(400, `The caption can have up to ${MAX_CAPTION} characters`);
-    if (sending.has(row.id)) throw new HttpError(409, "Already publishing these slides");
-    sending.add(row.id);
+    if (sending.has(id)) throw new HttpError(409, "Already publishing these slides");
+    sending.add(id);
     try {
-      billing.spend(ctx.user.id, "post");
+      billing.spend(userId, "post");
       try {
-        const images = await slideImages(row.id, "feed", show.slides.length);
-        const sent = await social.publishCarousel(ctx.user.id, held, { caption, slides: images.map((data, i) => ({ data, alt: show.slides[i].text })) });
-        db.run("INSERT INTO slideshow_posts (slideshow_id, user_id, provider, external_id, url, created_at) VALUES (?, ?, 'instagram', ?, ?, ?)", row.id, ctx.user.id, sent.id, sent.url, now());
+        let sent: { id: string; url: string };
+        if (provider === "tiktok") {
+          const file = path.join(showDir(id), "slides.mp4");
+          await toVideo(showDir(id), show.slides.length, file);
+          const data = await readFile(file);
+          await rm(file, { force: true });
+          sent = await social.publishVideo(userId, "tiktok", held, { title: "", description: caption, privacy: mode === "private" ? "private" : "draft", data });
+        } else {
+          const images = await slideImages(id, "feed", show.slides.length);
+          sent = await social.publishCarousel(userId, held, { caption, slides: images.map((data, i) => ({ data, alt: show.slides[i].text })) });
+        }
+        db.run("INSERT INTO slideshow_posts (slideshow_id, user_id, provider, external_id, url, created_at) VALUES (?, ?, ?, ?, ?, ?)", id, userId, provider, sent.id, sent.url, now());
         return { url: sent.url };
       } catch (error) {
-        billing.refund(ctx.user.id, "post");
+        billing.refund(userId, "post");
         throw new HttpError(502, (error as Error).message);
       }
     } finally {
-      sending.delete(row.id);
+      sending.delete(id);
     }
+  }
+  router.add("POST", "/api/slideshows/:id/publish", async (ctx) => {
+    const { row, show } = loadShow(ctx);
+    if (row.status !== "ready") throw new HttpError(409, "The slides are not ready yet");
+    const body = await ctx.body();
+    const provider = body.provider === "tiktok" ? "tiktok" : "instagram";
+    return sendSlides(ctx.user.id, row.id, show, provider, String(body.caption ?? show.caption).trim(), String(body.mode ?? ""));
   });
   router.add("DELETE", "/api/slideshows/:id", async (ctx) => {
     const { row } = loadShow(ctx);

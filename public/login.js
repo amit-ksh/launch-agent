@@ -43,7 +43,7 @@ form.onsubmit = async (event) => {
   }
 };
 
-const problems = { expired: "That sign-in expired. Try again.", failed: "Sign-in did not work. Try again.", unverified: "Verify your email address first." };
+const problems = { expired: "That sign-in expired. Try again.", failed: "Sign-in did not work. Try again.", unverified: "Verify your email address first.", invite: "To create an account, enter the invite code and continue." };
 fail(problems[new URLSearchParams(location.search).get("error")] ?? "");
 apply();
 
@@ -52,7 +52,10 @@ if (config.signedIn) location.replace("/app");
 if (config.invite) $("invite").dataset.needed = "1";
 if (config.signIn === "workos") {
   form.hidden = true;
-  $("workos").hidden = false;
+  $("sso").hidden = false;
+  $("ssoInviteRow").hidden = !config.invite;
+  // A link rather than a form: the page's security rules stop a form being redirected to another site.
+  $("ssoInvite").oninput = () => ($("workos").href = `/auth/workos?${new URLSearchParams({ invite: $("ssoInvite").value })}`);
   document.querySelector(".tabs").hidden = true;
   $("title").textContent = "Sign in";
 }

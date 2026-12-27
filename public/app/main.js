@@ -146,4 +146,6 @@ addEventListener("pointermove", (event) => {
   card.style.setProperty("--x", `${event.clientX - box.left}px`);
   card.style.setProperty("--y", `${event.clientY - box.top}px`);
 }, { passive: true });
+// What was typed on the landing page survives a sign-in that went through another site.
+if (!location.hash && sessionStorage.getItem("pending-run")) history.replaceState(null, "", "#/launch");
 route();

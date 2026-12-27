@@ -26,7 +26,7 @@ Everything else is optional and listed in `.env.example`. A feature without its 
 | --- | --- |
 | Email and password sign-in | WorkOS sign-in |
 | Everything free, capped per day | Paddle plans and one-time kit |
-| "Open" fills the site's compose box | Publish to X and LinkedIn |
+| "Open" fills the site's compose box | Publish to LinkedIn and Reddit. X is coming soon (`X_ENABLED=yes` switches it on; X charges per use) |
 | Paste comments | Fetch X, Reddit, YouTube and Instagram comments (LinkedIn offers no way to read them) |
 | Download the video | Publish it to YouTube or Instagram, or send it to TikTok |
 | Download slides with their caption | Publish them to Instagram as a carousel, or send them to TikTok as a video |

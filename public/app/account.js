@@ -42,7 +42,7 @@ export async function links(ctx) {
 }
 
 const APPS = {
-  x: ["X", "Publishes posts and reads replies"],
+  x: ["X", "Coming soon. For now, Open X on a post fills it in for you"],
   linkedin: ["LinkedIn", "Publishes posts"],
   reddit: ["Reddit", "Publishes posts and reads comments"],
   youtube: ["YouTube", "Publishes demo videos and reads comments"],
@@ -115,13 +115,13 @@ export async function account(ctx) {
     connections.map((c) => el("div", { className: "connection" },
       appIcon(c.provider),
       el("div", {}, el("b", { textContent: APPS[c.provider][0] }),
-        el("p", { className: "muted", textContent: c.label ?? (c.available ? `Not connected. ${APPS[c.provider][1]}` : "Not set up on this server. You can still do it by hand") })),
+        el("p", { className: "muted", textContent: c.label ?? (c.available ? `Not connected. ${APPS[c.provider][1].replace(/^Coming soon\. .*/, "Publishes posts and reads replies")}` : c.provider === "x" ? APPS.x[1] : "Not set up on this server. You can still do it by hand") })),
       c.label
         ? button("Disconnect", async () => {
             await api(`/api/connections/${c.provider}`, { method: "DELETE" });
             ctx.reload();
           }, "btn ghost small")
-        : c.available ? link("Connect", `/connect/${c.provider}`, "btn small") : chip("by hand", "plain"))));
+        : c.available ? link("Connect", `/connect/${c.provider}`, "btn small") : c.provider === "x" ? chip("Coming soon", "butter") : chip("by hand", "plain"))));
 
   const data = el("section", { className: "card stack" },
     el("h2", { textContent: "Your data" }),

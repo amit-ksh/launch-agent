@@ -72,7 +72,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
           prices: { kit: env.PADDLE_PRICE_KIT!, pro: env.PADDLE_PRICE_PRO!, studio: env.PADDLE_PRICE_STUDIO! },
         }
       : undefined,
-    x: env.X_CLIENT_ID ? { clientId: env.X_CLIENT_ID, clientSecret: env.X_CLIENT_SECRET || undefined } : undefined,
+    // Off unless asked for: X charges for every post and reply read, so keys alone do not switch it on.
+    x: env.X_ENABLED === "yes" && env.X_CLIENT_ID ? { clientId: env.X_CLIENT_ID, clientSecret: env.X_CLIENT_SECRET || undefined } : undefined,
     linkedin: env.LINKEDIN_CLIENT_ID && env.LINKEDIN_CLIENT_SECRET
       ? { clientId: env.LINKEDIN_CLIENT_ID, clientSecret: env.LINKEDIN_CLIENT_SECRET }
       : undefined,

@@ -813,8 +813,12 @@ test("a new WorkOS account needs the invite code; an existing one does not", () 
     };
     workosUser = { id: "user_1", email: "New@example.com", email_verified: true, first_name: "Sam" };
     try {
-      assert.equal(await signIn(""), "/login?error=invite");
-      assert.equal(await signIn("wrong"), "/login?error=invite");
+      assert.equal(await signIn(""), "/login?mode=signup&error=invite");
+      assert.equal(await signIn("wrong"), "/login?mode=signup&error=invite");
+      const goes = async (query: string) => (await fetch(`${base}/auth/workos?${query}`, { redirect: "manual" })).headers.get("location")!;
+      assert.equal(await goes("screen=sign-up&invite=wrong"), "/login?mode=signup&error=badinvite");
+      assert.equal(new URL(await goes("screen=sign-up&invite=let%20me%20in")).searchParams.get("screen_hint"), "sign-up");
+      assert.equal(new URL(await goes("screen=sign-in")).searchParams.get("screen_hint"), "sign-in", "signing in asks for no code");
       assert.equal(app.db.all("SELECT 1 FROM users").length, 0);
       assert.equal(await signIn("let me in"), "/app");
       assert.equal(await signIn(""), "/app", "the account exists now");

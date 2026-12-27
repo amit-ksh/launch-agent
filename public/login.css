@@ -20,7 +20,6 @@ label { display: grid; gap: 6px; }
 .hint { margin-top: -8px; font-size: .82rem; color: var(--muted); }
 .btn.wide { width: 100%; margin-top: 6px; }
 #sso { display: grid; gap: 14px; }
-.textlink { justify-self: center; font: 600 .86rem "Display", sans-serif; color: var(--muted); background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .error { margin-bottom: 14px; padding: 11px 14px; font-weight: 600; color: #7d1c08; background: #ffe0d6; border-radius: var(--r-s); animation: shake .4s; }
 .aside { margin-top: 16px; font-size: 1.45rem; text-align: center; color: var(--tang-ink); rotate: -2deg; }
 .legal { margin-top: 20px; font-size: .8rem; text-align: center; color: var(--muted); }

@@ -106,11 +106,18 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
     const redirectUri = `${config.publicUrl}/auth/workos/callback`;
 
     router.add("GET", "/auth/workos", (ctx) => {
+      const screen = ["sign-in", "sign-up"].find((s) => s === ctx.url.searchParams.get("screen"));
+      const typed = (ctx.url.searchParams.get("invite") ?? "").trim().slice(0, 100);
+      // A wrong code is said so at once, not after the whole trip through WorkOS.
+      if (screen === "sign-up" && config.inviteCode) {
+        signups(ctx.ip);
+        if (typed !== config.inviteCode) return ctx.redirect("/login?mode=signup&error=badinvite");
+      }
       const state = randomBytes(16).toString("base64url");
       // The invite code, if one was typed, waits in a cookie until WorkOS sends the person back.
       const keep = (name: string, value: string) => `${name}=${value}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=600${secure}`;
-      ctx.res.setHeader("set-cookie", [keep("wos_state", state), keep("wos_invite", encodeURIComponent((ctx.url.searchParams.get("invite") ?? "").trim().slice(0, 100)))]);
-      const query = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirectUri, provider: "authkit", state });
+      ctx.res.setHeader("set-cookie", [keep("wos_state", state), keep("wos_invite", encodeURIComponent(typed))]);
+      const query = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirectUri, provider: "authkit", state, ...(screen ? { screen_hint: screen } : {}) });
       ctx.redirect(`https://api.workos.com/user_management/authorize?${query}`);
     }, { open: true });
 
@@ -133,7 +140,7 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
         // Only a verified address may take over an existing account.
         if (byEmail && !user.email_verified) return ctx.redirect("/login?error=unverified");
         // A new account needs the same invite code as a password sign-up, or anyone could spend the AI budget.
-        if (!byEmail && config.inviteCode && cookie(ctx.req, "wos_invite") !== encodeURIComponent(config.inviteCode)) return ctx.redirect("/login?error=invite");
+        if (!byEmail && config.inviteCode && cookie(ctx.req, "wos_invite") !== encodeURIComponent(config.inviteCode)) return ctx.redirect("/login?mode=signup&error=invite");
         if (byEmail) db.run("UPDATE users SET workos_id = ?, pass = NULL WHERE id = ?", user.id, byEmail.id);
         row = byEmail ?? { id: randomUUID() };
         if (!byEmail) {

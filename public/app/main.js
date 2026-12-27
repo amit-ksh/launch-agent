@@ -7,8 +7,9 @@ import { posts } from "./posts.js";
 import { ideas, inbox } from "./inbox.js";
 import { account, links } from "./account.js";
 import { results } from "./results.js";
+import { week } from "./week.js";
 
-const views = { home, launch, videos, slides, posts, results, inbox, ideas, links, account };
+const views = { home, week, launch, videos, slides, posts, results, inbox, ideas, links, account };
 export const state = { me: null, config: null };
 let visit = 0;
 let timer;

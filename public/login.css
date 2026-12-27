@@ -19,6 +19,7 @@ label { display: grid; gap: 6px; }
 .pw button { position: absolute; right: 8px; top: 50%; translate: 0 -50%; padding: 5px 10px; font: 700 .78rem "Display", sans-serif; background: var(--butter); border: 0; border-radius: 99px; cursor: pointer; }
 .hint { margin-top: -8px; font-size: .82rem; color: var(--muted); }
 .btn.wide { width: 100%; margin-top: 6px; }
+#sso { display: grid; gap: 14px; }
 .error { margin-bottom: 14px; padding: 11px 14px; font-weight: 600; color: #7d1c08; background: #ffe0d6; border-radius: var(--r-s); animation: shake .4s; }
 .aside { margin-top: 16px; font-size: 1.45rem; text-align: center; color: var(--tang-ink); rotate: -2deg; }
 .legal { margin-top: 20px; font-size: .8rem; text-align: center; color: var(--muted); }

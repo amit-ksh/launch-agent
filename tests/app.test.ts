@@ -53,10 +53,12 @@ const model = (async ({ schema, prompt }: { schema: any; prompt: string }) => {
 }) as Model;
 
 const sent: { url: string; body: string }[] = [];
+let workosUser: Record<string, unknown> | undefined;
 let composioReply: ((url: string, body: any, method: string) => Response) | undefined;
 const fetchImpl = (async (input: any, init?: any) => {
   const url = String(input);
   sent.push({ url, body: String(init?.body ?? "") });
+  if (workosUser && url === "https://api.workos.com/user_management/authenticate") return Response.json({ user: workosUser });
   if (composioReply && url.startsWith("https://backend.composio.dev/")) return composioReply(url, typeof init?.body === "string" ? JSON.parse(init.body) : init?.body, String(init?.method ?? "GET"));
   if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "tok", refresh_token: "ref", expires_in: 7200 });
   if (url.endsWith("/users/me")) return Response.json({ data: { id: "42", username: "dev" } });
@@ -797,6 +799,31 @@ test("X stays off with keys alone, until it is switched on", () => {
   assert.equal(loadConfig({ X_CLIENT_ID: "cid", X_CLIENT_SECRET: "s" }).x, undefined);
   assert.equal(loadConfig({ X_CLIENT_ID: "cid", X_ENABLED: "yes" }).x?.clientId, "cid");
 });
+
+test("a new WorkOS account needs the invite code; an existing one does not", () =>
+  withApp({ WORKOS_API_KEY: "wk", WORKOS_CLIENT_ID: "client_1", INVITE_CODE: "let me in", PUBLIC_URL: "http://localhost" }, async (app, _user, base) => {
+    const signIn = async (invite: string) => {
+      const start = await fetch(`${base}/auth/workos?invite=${encodeURIComponent(invite)}`, { redirect: "manual" });
+      const cookie = start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      const state = new URL(start.headers.get("location")!).searchParams.get("state");
+      const back = await fetch(`${base}/auth/workos/callback?code=abc&state=${state}`, { redirect: "manual", headers: { cookie } });
+      return back.headers.get("location");
+    };
+    workosUser = { id: "user_1", email: "New@example.com", email_verified: true, first_name: "Sam" };
+    try {
+      assert.equal(await signIn(""), "/login?error=invite");
+      assert.equal(await signIn("wrong"), "/login?error=invite");
+      assert.equal(app.db.all("SELECT 1 FROM users").length, 0);
+      assert.equal(await signIn("let me in"), "/app");
+      assert.equal(await signIn(""), "/app", "the account exists now");
+      assert.equal(app.db.all("SELECT 1 FROM users").length, 1);
+      app.db.run("INSERT INTO users (id, email, name, pass, created_at) VALUES ('old', 'old@example.com', 'Old', 'x:y', ?)", new Date().toISOString());
+      workosUser = { id: "user_2", email: "old@example.com", email_verified: true };
+      assert.equal(await signIn(""), "/app", "a password account moves over by its verified address");
+    } finally {
+      workosUser = undefined;
+    }
+  }));
 
 test("the target numbers count people who tried, paid and came back", () =>
   withApp({}, async (app, user) => {

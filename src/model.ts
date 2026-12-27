@@ -4,9 +4,10 @@ import os from "node:os";
 import type { Model } from "./types.ts";
 
 export interface ModelOptions {
-  provider: "api" | "claude-cli" | "nebius";
+  provider: "api" | "claude-cli" | "nebius" | "fireworks";
   model: string;
   nebius?: { apiKey: string; baseUrl: string };
+  fireworks?: { apiKey: string; baseUrl: string };
   fetchImpl?: typeof fetch;
   /** Sprites connector gateway URL for Anthropic. The gateway adds the key. */
   gatewayUrl?: string;
@@ -14,12 +15,15 @@ export interface ModelOptions {
 
 export function createModel(options: ModelOptions): Model {
   if (options.provider === "claude-cli") return cliModel(options);
-  return options.provider === "nebius" ? nebiusModel(options) : apiModel(options);
+  if (options.provider === "fireworks") return chatModel("Fireworks", options.fireworks, options);
+  return options.provider === "nebius" ? chatModel("Nebius", options.nebius, options) : apiModel(options);
 }
 
-/** Nebius Token Factory: an OpenAI-style API that holds the reply to our JSON schema. */
-function nebiusModel({ model, nebius, fetchImpl = fetch }: ModelOptions): Model {
-  if (!nebius) throw new Error("Set NEBIUS_API_KEY to use Nebius");
+/** Fireworks or Nebius: OpenAI-style APIs that hold the reply to our JSON schema. */
+function chatModel(name: "Fireworks" | "Nebius", account: ModelOptions["nebius"], { model, fetchImpl = fetch }: ModelOptions): Model {
+  if (!account) throw new Error(`Set ${name.toUpperCase()}_API_KEY to use ${name}`);
+  // Fireworks asks for JSON to be requested in words as well, and does not document "strict".
+  const fireworks = name === "Fireworks";
   return async <T>({ system, prompt, schema }: { system: string; prompt: string; schema: object }) => {
     let problem = "";
     // One more try covers a busy server or a reply that is not valid JSON.
@@ -27,31 +31,31 @@ function nebiusModel({ model, nebius, fetchImpl = fetch }: ModelOptions): Model 
       if (attempt) await new Promise((resolve) => setTimeout(resolve, 1500));
       let res: Response;
       try {
-        res = await fetchImpl(`${nebius.baseUrl}/chat/completions`, {
+        res = await fetchImpl(`${account.baseUrl}/chat/completions`, {
           method: "POST",
-          headers: { authorization: `Bearer ${nebius.apiKey}`, "content-type": "application/json" },
+          headers: { authorization: `Bearer ${account.apiKey}`, "content-type": "application/json" },
           body: JSON.stringify({
             model,
             max_tokens: 16_000,
             temperature: 0.3,
-            messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-            response_format: { type: "json_schema", json_schema: { name: "reply", strict: true, schema } },
+            messages: [{ role: "system", content: fireworks ? `${system}\nReply with JSON only.` : system }, { role: "user", content: prompt }],
+            response_format: { type: "json_schema", json_schema: { name: "reply", ...(fireworks ? {} : { strict: true }), schema } },
           }),
           signal: AbortSignal.timeout(240_000),
         });
       } catch {
-        problem = "Nebius could not be reached";
+        problem = `${name} could not be reached`;
         continue;
       }
       if (!res.ok) {
-        problem = `Nebius answered with error ${res.status}`;
+        problem = `${name} answered with error ${res.status}`;
         console.error(`${problem}: ${(await res.text()).slice(0, 300)}`);
         if (res.status === 429 || res.status >= 500) continue;
         break;
       }
       const body = (await res.json()) as any;
       const choice = body.choices?.[0];
-      console.log(`model=${model} via nebius input=${body.usage?.prompt_tokens} output=${body.usage?.completion_tokens}`);
+      console.log(`model=${model} via ${name.toLowerCase()} input=${body.usage?.prompt_tokens} output=${body.usage?.completion_tokens}`);
       if (choice?.finish_reason !== "stop") {
         problem = `The model stopped early: ${choice?.finish_reason}`;
         continue;

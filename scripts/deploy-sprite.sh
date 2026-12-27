@@ -49,7 +49,7 @@ fi
 # Service keys from your local .env replace the same names on the Sprite. Only these names are
 # copied (never HOST, PORT, PUBLIC_URL, APP_SECRET or INVITE_CODE, which belong to the Sprite),
 # and they travel on stdin so no value appears in a command line.
-KEYS='NEBIUS_API_KEY|NEBIUS_BASE_URL|COMPOSIO_API_KEY|COMPOSIO_BASE_URL|ANTHROPIC_API_KEY|ANTHROPIC_GATEWAY_URL|MODEL|MODEL_FAST|GITHUB_API_BASE|GITHUB_TOKEN|WORKOS_API_KEY|WORKOS_CLIENT_ID|PADDLE_ENV|PADDLE_API_KEY|PADDLE_CLIENT_TOKEN|PADDLE_WEBHOOK_SECRET|PADDLE_PRICE_KIT|PADDLE_PRICE_PRO|PADDLE_PRICE_STUDIO|X_CLIENT_ID|X_CLIENT_SECRET|LINKEDIN_CLIENT_ID|LINKEDIN_CLIENT_SECRET|YOUTUBE_API_KEY|DEEPGRAM_API_KEY|DEEPGRAM_GATEWAY_URL|DAILY_RUN_CAP'
+KEYS='FIREWORKS_API_KEY|FIREWORKS_BASE_URL|NEBIUS_API_KEY|NEBIUS_BASE_URL|COMPOSIO_API_KEY|COMPOSIO_BASE_URL|ANTHROPIC_API_KEY|ANTHROPIC_GATEWAY_URL|MODEL|MODEL_FAST|GITHUB_API_BASE|GITHUB_TOKEN|WORKOS_API_KEY|WORKOS_CLIENT_ID|PADDLE_ENV|PADDLE_API_KEY|PADDLE_CLIENT_TOKEN|PADDLE_WEBHOOK_SECRET|PADDLE_PRICE_KIT|PADDLE_PRICE_PRO|PADDLE_PRICE_STUDIO|X_CLIENT_ID|X_CLIENT_SECRET|LINKEDIN_CLIENT_ID|LINKEDIN_CLIENT_SECRET|YOUTUBE_API_KEY|DEEPGRAM_API_KEY|DEEPGRAM_GATEWAY_URL|DAILY_RUN_CAP'
 if [ -f .env ]; then
   # Lines with a value: empty settings and comment-only ones are left alone.
   # "local-only" marks stand-ins that must never reach the Sprite.
@@ -73,5 +73,5 @@ on_sprite "cd $APP && (sprite-env services list | grep -qw web && sprite-env ser
 echo
 echo "Running at $URL (private)."
 on_sprite "grep '^INVITE_CODE=' $APP/.env"
-[ -n "${ANTHROPIC_GATEWAY_URL:-}" ] || grep -q "^NEBIUS_API_KEY=." .env 2>/dev/null || echo "Next: add the Anthropic connector in the Fly dashboard, then rerun with ANTHROPIC_GATEWAY_URL set."
+[ -n "${ANTHROPIC_GATEWAY_URL:-}" ] || grep -qE "^(FIREWORKS|NEBIUS)_API_KEY=." .env 2>/dev/null || echo "Next: add the Anthropic connector in the Fly dashboard, then rerun with ANTHROPIC_GATEWAY_URL set."
 echo "To publish it: $FLY sprites config update -o $ORG -s $SPRITE --url-auth public"

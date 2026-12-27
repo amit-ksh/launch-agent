@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createModel } from "../src/model.ts";
+import { loadConfig } from "../src/config.ts";
 import { deepgramSpeaker } from "../src/video.ts";
 
 const seen: { url: string; headers: http.IncomingHttpHeaders; body: any }[] = [];
@@ -69,6 +70,24 @@ test("Nebius gets the JSON schema, retries a busy server and returns the parsed 
   assert.equal(seen[1].url, "https://api.tokenfactory.nebius.com/v1/chat/completions");
   assert.equal(seen[1].auth, "Bearer nk");
   assert.deepEqual(seen[1].body.response_format.json_schema.schema, schema);
+});
+
+test("Fireworks is used when its key is set, and is asked for JSON in words too", async () => {
+  const config = loadConfig({ FIREWORKS_API_KEY: "fk", NEBIUS_API_KEY: "nk" });
+  assert.equal(config.model.provider, "fireworks");
+  assert.equal(config.model.main, "accounts/fireworks/models/glm-5p4");
+  let sent: any;
+  const fetchImpl = (async (url: any, init: any) => {
+    sent = { url: String(url), body: JSON.parse(init.body), auth: init.headers.authorization };
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"ok":true}' } }] });
+  }) as typeof fetch;
+  const model = createModel({ provider: "fireworks", model: config.model.main, fireworks: config.fireworks, fetchImpl });
+  const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false };
+  assert.deepEqual(await model({ system: "s", prompt: "p", schema }), { ok: true });
+  assert.equal(sent.url, "https://api.fireworks.ai/inference/v1/chat/completions");
+  assert.equal(sent.auth, "Bearer fk");
+  assert.match(sent.body.messages[0].content, /JSON/);
+  assert.deepEqual(sent.body.response_format.json_schema, { name: "reply", schema });
 });
 
 test("the Deepgram request has no sample rate, which the service rejects for MP3", async () => {

@@ -15,7 +15,8 @@ Needs Node 22.16+, ffmpeg (for videos) and Chrome, Edge or Playwright's Chromium
 
 AI access, pick one:
 
-- `NEBIUS_API_KEY` for Nebius Token Factory (used whenever it is set)
+- `FIREWORKS_API_KEY` for Fireworks AI (used whenever it is set)
+- `NEBIUS_API_KEY` for Nebius Token Factory (used when there is no Fireworks key)
 - `ant auth login` or set `ANTHROPIC_API_KEY` (ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)
 - `MODEL_PROVIDER=claude-cli pnpm start` uses your signed-in Claude Code with its tools off. Local testing only.
 
@@ -58,7 +59,7 @@ Tested: the automated tests; a real analysis, kit, comment sorting, ideas and we
 
 Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
 
-The default model on Nebius is now DeepSeek V4.1 Flash. With it, a real analysis and kit (12 claims, none dropped), comment sorting and a weekly plan have been run; idea grouping and post ideas have not.
+The app now uses GLM-5.4 (writing) and GLM-5.3 Flash (sorting) on Fireworks. On Fireworks only comment sorting and a weekly plan have been run so far.
 
 Post ideas were written by GLM-5.4 on Nebius from a saved analysis, and the slides drawn, downloaded and unzipped on Windows. Neither has been run on a Sprite yet.
 

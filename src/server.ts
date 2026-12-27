@@ -16,7 +16,7 @@ if (!local && !config.inviteCode && !config.workos) {
   console.warn("Anyone can sign up. Set INVITE_CODE to limit who can spend your model budget.");
 }
 
-const model = (name: string) => createModel({ provider: config.model.provider, model: name, gatewayUrl: config.model.gatewayUrl, nebius: config.nebius });
+const model = (name: string) => createModel({ provider: config.model.provider, model: name, gatewayUrl: config.model.gatewayUrl, nebius: config.nebius, fireworks: config.fireworks });
 const app = createApp(config, {
   fetchRepo: (repo) => fetchRepo(repo, config.github),
   fetchCommits: (repo) => fetchCommits(repo, config.github),

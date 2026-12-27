@@ -7,7 +7,8 @@ export interface Config {
   secret?: string;
   inviteCode?: string;
   dailyRunCap: number;
-  model: { provider: "api" | "claude-cli" | "nebius"; main: string; fast: string; gatewayUrl?: string };
+  model: { provider: "api" | "claude-cli" | "nebius" | "fireworks"; main: string; fast: string; gatewayUrl?: string };
+  fireworks?: { apiKey: string; baseUrl: string };
   nebius?: { apiKey: string; baseUrl: string };
   composio?: { apiKey: string; baseUrl: string };
   github: { apiBase: string; token?: string };
@@ -32,10 +33,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const paddleReady =
     env.PADDLE_API_KEY && env.PADDLE_CLIENT_TOKEN && env.PADDLE_WEBHOOK_SECRET &&
     env.PADDLE_PRICE_KIT && env.PADDLE_PRICE_PRO && env.PADDLE_PRICE_STUDIO;
-  // A Nebius key selects Nebius unless MODEL_PROVIDER says otherwise.
+  // A Fireworks key, then a Nebius key, selects that service unless MODEL_PROVIDER says otherwise.
   const provider = env.MODEL_PROVIDER === "claude-cli" ? "claude-cli"
+    : env.MODEL_PROVIDER === "fireworks" || (!env.MODEL_PROVIDER && env.FIREWORKS_API_KEY) ? "fireworks"
     : env.MODEL_PROVIDER === "nebius" || (!env.MODEL_PROVIDER && env.NEBIUS_API_KEY) ? "nebius" : "api";
-  const defaults = provider === "nebius" ? { main: "deepseek-ai/DeepSeek-V4.1-Flash-1017", fast: "deepseek-ai/DeepSeek-V4.1-Flash-1017" } : { main: "claude-sonnet-5-6", fast: "claude-haiku-5-5" };
+  const defaults = {
+    fireworks: { main: "accounts/fireworks/models/glm-5p4", fast: "accounts/fireworks/models/glm-5p3-flash" },
+    nebius: { main: "zai-org/GLM-5.4", fast: "openai/gpt-oss-120b" },
+    api: { main: "claude-sonnet-5-6", fast: "claude-haiku-5-5" },
+    "claude-cli": { main: "claude-sonnet-5-6", fast: "claude-haiku-5-5" },
+  }[provider];
   return {
     port,
     host,
@@ -50,6 +57,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       fast: env.MODEL_FAST || defaults.fast,
       gatewayUrl: env.ANTHROPIC_GATEWAY_URL || undefined,
     },
+    fireworks: env.FIREWORKS_API_KEY ? { apiKey: env.FIREWORKS_API_KEY, baseUrl: (env.FIREWORKS_BASE_URL || "https://api.fireworks.ai/inference/v1").replace(/\/+$/, "") } : undefined,
     nebius: env.NEBIUS_API_KEY ? { apiKey: env.NEBIUS_API_KEY, baseUrl: (env.NEBIUS_BASE_URL || "https://api.tokenfactory.nebius.com/v1").replace(/\/+$/, "") } : undefined,
     composio: env.COMPOSIO_API_KEY ? { apiKey: env.COMPOSIO_API_KEY, baseUrl: (env.COMPOSIO_BASE_URL || "https://backend.composio.dev").replace(/\/+$/, "") } : undefined,
     github: { apiBase: env.GITHUB_API_BASE || "https://api.github.com", token: env.GITHUB_TOKEN || undefined },

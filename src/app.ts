@@ -11,7 +11,8 @@ import { parsePublicUrl } from "./net/guard.ts";
 import { analyze, writeKit, type Deps } from "./pipeline.ts";
 import { composioUser, type ComposioApp } from "./composio.ts";
 import { CHANNELS, composeUrl, createSocial, hasLink, LIMITS, postLength, PRIVACY, PROVIDERS, redditPostId, REPLIES, type Channel, type Provider, type Token } from "./social.ts";
-import { cleanSlides, keptClaims, LOOKS, MAX_CAPTION, MIN_SLIDES, renderSlides, slideFile, SIZES, writeIdeas, type Look, type Size } from "./slides.ts";
+import { cleanSlides, FORMATS, keptClaims, LOOKS, MAX_CAPTION, MIN_SLIDES, renderSlides, slideFile, SIZES, writeIdeas, type Look, type Size } from "./slides.ts";
+import { bestFormats, listResults, providerName, saveResult } from "./results.ts";
 import { parseRepo } from "./sources/github.ts";
 import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
 import type { Idea, Kit, Model, Run, Slide } from "./types.ts";
@@ -299,7 +300,7 @@ export function createApp(config: Config, deps: AppDeps) {
       try {
         const data = await readFile(path.join(videoDir(video.id), "video.mp4"));
         const sent = await social.publishVideo(ctx.user.id, provider, held, { title, description, privacy, data });
-        db.run("INSERT INTO video_posts (video_id, user_id, provider, url, created_at) VALUES (?, ?, ?, ?, ?)", video.id, ctx.user.id, provider, sent.url, now());
+        db.run("INSERT INTO video_posts (video_id, user_id, provider, url, external_id, created_at) VALUES (?, ?, ?, ?, ?, ?)", video.id, ctx.user.id, provider, sent.url, sent.id, now());
         return { url: sent.url };
       } catch (error) {
         billing.refund(ctx.user.id, "post");
@@ -361,6 +362,8 @@ export function createApp(config: Config, deps: AppDeps) {
 
   // ---- post ideas and slideshows -------------------------------------------
   const showDir = (id: string) => path.join(config.dataDir, "slideshows", id);
+  /** The kinds of slides people saw most, so new ideas lean that way */
+  const whatWorked = (userId: string) => bestFormats(listResults(db, userId, FORMATS)).filter((f) => f.averageViews).slice(0, 3).map((f) => `${f.format} on ${f.where}: ${f.averageViews} views on average`);
   const loadIdea = (ctx: Ctx, id: string) => {
     const row = db.get<IdeaRow>("SELECT * FROM post_ideas WHERE id = ? AND user_id = ?", id, ctx.user.id);
     if (!row) throw new HttpError(404, "Idea not found");
@@ -394,7 +397,7 @@ export function createApp(config: Config, deps: AppDeps) {
     try {
       billing.spend(ctx.user.id, "ai");
       const used = postIdeas(ctx.user.id).filter((idea) => idea.runId === run.id).slice(0, 20).map((idea) => idea.slides[0].text);
-      const ideas = await writeIdeas(deps.model, run, { note: String(body.note ?? "").trim().slice(0, 500), used }).catch((error) => {
+      const ideas = await writeIdeas(deps.model, run, { note: String(body.note ?? "").trim().slice(0, 500), used, worked: whatWorked(ctx.user.id) }).catch((error) => {
         billing.refund(ctx.user.id, "ai");
         throw new HttpError(502, `Writing ideas failed: ${error.message}`);
       });
@@ -953,6 +956,68 @@ export function createApp(config: Config, deps: AppDeps) {
     return { deleted: true };
   });
 
+  // ---- results -------------------------------------------------------------
+  const results = (userId: string) => listResults(db, userId, FORMATS);
+  router.add("GET", "/api/results", (ctx) => {
+    const items = results(ctx.user.id);
+    return { items, best: bestFormats(items) };
+  });
+  const checking = new Set<string>();
+  router.add("POST", "/api/results/refresh", async (ctx) => {
+    const userId = ctx.user.id;
+    if (checking.has(userId)) throw new HttpError(409, "Already checking");
+    checking.add(userId);
+    const problems: string[] = [];
+    let updated = 0;
+    try {
+      const items = results(userId);
+      for (const provider of ["youtube", "instagram", "reddit"] as const) {
+        const held = connection(userId, provider);
+        const mine = items.filter((r) => r.provider === provider && r.externalId).slice(0, 20);
+        if (!held?.composio || !mine.length) continue;
+        try {
+          const numbers = await social.postNumbers(userId, provider, held, mine.map((r) => r.externalId));
+          for (const item of mine) {
+            const found = numbers.get(item.externalId);
+            if (!found) continue;
+            saveResult(db, userId, item.ref, found);
+            updated++;
+          }
+        } catch (error) {
+          problems.push(`${providerName(provider)}: ${(error as Error).message}`);
+        }
+      }
+      const tiktok = connection(userId, "tiktok");
+      if (tiktok?.composio) {
+        try {
+          for (const video of await social.tiktokVideos(userId, tiktok)) {
+            saveResult(db, userId, `tiktok:${video.id}`, video, { label: video.label, url: video.url });
+            updated++;
+          }
+        } catch (error) {
+          problems.push(`TikTok: ${(error as Error).message}`);
+        }
+      }
+    } finally {
+      checking.delete(userId);
+    }
+    return { updated, problems };
+  });
+  // For places no connection can read, such as LinkedIn or a post made by hand.
+  router.add("POST", "/api/results", async (ctx) => {
+    const body = await ctx.body();
+    const item = results(ctx.user.id).find((r) => r.ref === body.ref);
+    if (!item) throw new HttpError(404, "Post not found");
+    const number = (value: unknown) => {
+      if (value === "" || value === null || value === undefined) return null;
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 0 || n > 1e10) throw new HttpError(400, "Numbers must be 0 or more");
+      return n;
+    };
+    saveResult(db, ctx.user.id, item.ref, { views: number(body.views), likes: number(body.likes), comments: number(body.comments), shares: null }, { typed: true, label: item.ref.startsWith("tiktok:") ? item.label : "", url: item.url ?? undefined });
+    return { ok: true };
+  });
+
   // ---- links and weekly plan ----------------------------------------------
   const links = (userId: string) =>
     db.all<{ code: string; url: string; label: string; signups: number; clicks: number; week: number }>(
@@ -1031,6 +1096,7 @@ export function createApp(config: Config, deps: AppDeps) {
         ideas: ideas(ctx.user.id).filter((i) => i.status !== "done").slice(0, 8).map(({ title, mentions, kind }) => ({ title, mentions, kind })),
         links: links(ctx.user.id).slice(0, 8).map(({ label, clicks, week, signups, code }) => ({ label, url: `${config.publicUrl}/l/${code}`, clicks, clicksThisWeek: week ?? 0, signups })),
         posts: db.all("SELECT channel, status, substr(body, 1, 140) AS text FROM posts WHERE user_id = ? ORDER BY created_at DESC LIMIT 8", ctx.user.id),
+        results: bestFormats(results(ctx.user.id)).slice(0, 6),
       }).catch((error) => {
         billing.refund(ctx.user.id, "ai");
         throw new HttpError(502, `Planning failed: ${error.message}`);
@@ -1074,6 +1140,7 @@ export function createApp(config: Config, deps: AppDeps) {
       // Through the same filter as the screen, so an export cannot unlock a preview.
       runs: userRuns(ctx.user.id).map((run) => present(ctx.user.id, run)),
       posts: db.all("SELECT * FROM posts WHERE user_id = ?", ctx.user.id),
+      results: listResults(db, ctx.user.id, FORMATS),
       videoPosts: videoPosts(ctx.user.id),
       postIdeas: postIdeas(ctx.user.id),
       slideshows: db.all<SlideshowRow>("SELECT * FROM slideshows WHERE user_id = ?", ctx.user.id).map((row) => ({ id: row.id, createdAt: row.created_at, ...(JSON.parse(row.data) as Slideshow) })),

@@ -683,6 +683,39 @@ test("TikTok gets a draft unless posting privately is chosen, for videos and sli
     }
   }));
 
+test("results are read from connected accounts, typed where they cannot be, and feed new ideas", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    const me = (await a("GET", "/api/me")).body.user;
+    const hold = (provider: string) => app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, ?, 'x', ?, ?)", me.id, provider, app.db.seal({ accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: `ca_${provider}`, label: "x" }), new Date().toISOString());
+    hold("reddit");
+    hold("tiktok");
+    const add = (id: string, channel: string, external: string) =>
+      app.db.run("INSERT INTO posts (id, user_id, channel, title, body, status, published_at, external_id, created_at) VALUES (?, ?, ?, '', 'Hello', 'published', ?, ?, ?)", id, me.id, channel, Date.now(), external, new Date().toISOString());
+    add("r1", "Reddit", "abc");
+    add("l1", "LinkedIn", "");
+    composioReply = (url) => {
+      if (url.endsWith("/REDDIT_GET_POSTS_BY_FULLNAME")) return Response.json({ successful: true, data: { data: { children: [{ data: { id: "abc", score: 7, num_comments: 2 } }] } } });
+      if (url.endsWith("/TIKTOK_LIST_VIDEOS")) return Response.json({ successful: true, data: { data: { videos: [{ id: "55", title: "Demo", view_count: 1200, like_count: 30 }] } } });
+      return new Response("{}", { status: 404 });
+    };
+    try {
+      assert.deepEqual((await a("POST", "/api/results/refresh")).body, { updated: 2, problems: [] });
+      assert.equal((await b("POST", "/api/results", { ref: "post:l1", views: 5 })).status, 404);
+      assert.equal((await a("POST", "/api/results", { ref: "post:l1", views: -1 })).status, 400);
+      assert.equal((await a("POST", "/api/results", { ref: "post:l1", views: 90, likes: 4 })).status, 200);
+      const { items, best } = (await a("GET", "/api/results")).body;
+      const by = Object.fromEntries(items.map((i: any) => [i.ref, i]));
+      assert.deepEqual([by["post:r1"].likes, by["post:r1"].comments, by["post:r1"].views], [7, 2, null]);
+      assert.deepEqual([by["tiktok:55"].views, by["post:l1"].views, by["post:l1"].typed], [1200, 90, true]);
+      assert.deepEqual(best.map((f: any) => f.where), ["TikTok", "LinkedIn", "Reddit"]);
+      assert.equal((await b("GET", "/api/results")).body.items.length, 0);
+    } finally {
+      composioReply = undefined;
+    }
+  }));
+
 test("the target numbers count people who tried, paid and came back", () =>
   withApp({}, async (app, user) => {
     const a = await user("one@example.com");

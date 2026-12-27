@@ -58,6 +58,8 @@ Tested: the automated tests; a real analysis, kit, comment sorting, ideas and we
 
 Also tested: Reddit comment reading through Composio, a Paddle sandbox checkout with its real events replayed into the app (upgrade, portal link, cancel), Deepgram voiceover, and on a Sprite the pages, screenshots, a voiced video, and a full analysis and launch kit with GitHub read through the connector.
 
+The default model on Nebius is now DeepSeek V4.1 Flash. With it, a real analysis and kit (12 claims, none dropped), comment sorting and a weekly plan have been run; idea grouping and post ideas have not.
+
 Post ideas were written by GLM-5.4 on Nebius from a saved analysis, and the slides drawn, downloaded and unzipped on Windows. Neither has been run on a Sprite yet.
 
 Not tested against the real service: the Claude API and connector route, WorkOS, Paddle delivering webhooks itself (needs a public address), publishing to X, LinkedIn, Reddit, YouTube or Instagram (slides included), and reading YouTube or Instagram comments through Composio. Each follows the provider's documentation and is covered, where possible, by stand-ins.

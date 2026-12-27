@@ -114,6 +114,7 @@ async function overview(ctx) {
 function showCard(ctx, show, connections) {
   const base = `/api/slideshows/${show.id}`;
   const instagram = connections.find((c) => c.provider === "instagram");
+  const tiktok = connections.find((c) => c.provider === "tiktok");
   const ready = show.status === "ready";
   const remove = button("Delete", async () => {
     if (!(await ask({ title: "Delete these slides?", text: "Posts you already published stay up.", yes: "Delete" }))) return;
@@ -132,6 +133,19 @@ function showCard(ctx, show, connections) {
     ctx.reload();
   }, "btn tang small");
 
+  const sendTiktok = button("Send to TikTok", async () => {
+    const answer = await ask({
+      title: "Send to TikTok?", yes: "Send",
+      text: `The ${show.slides.length} slides go up as a short video. As a draft, you open TikTok, add a sound and post it yourself.`,
+      fields: [{ name: "mode", label: "How", value: "draft", options: [["draft", "As a draft in my TikTok inbox"], ["private", "Post now, visible only to me"]] }],
+    });
+    if (!answer) return;
+    toast("Uploading. This can take a minute or two");
+    await api(`${base}/publish`, { method: "POST", body: { provider: "tiktok", caption: show.caption, mode: answer.mode } });
+    toast(answer.mode === "draft" ? "Sent. Open TikTok to finish it" : "Posted to TikTok, visible only to you");
+    ctx.reload();
+  }, "btn tang small");
+
   return el("article", { className: "card stack" },
     el("div", { className: "row between" }, badge(show.format), el("span", { className: "count", textContent: new Date(show.createdAt).toLocaleDateString() })),
     ready ? el("div", { className: "strip slides", tabIndex: 0, role: "group", "aria-label": "Slides, scroll sideways" }, show.slides.map((slide, i) => el("img", { src: `${base}/slide/tall-${i + 1}.jpg`, alt: `Slide ${i + 1}: ${slide.text}`, loading: "lazy" }))) : null,
@@ -145,10 +159,11 @@ function showCard(ctx, show, connections) {
         link("Download for Instagram", `${base}/slides.zip?size=feed`, "btn small"),
         button("Copy caption", () => copy(show.caption), "btn ghost small"),
         instagram?.label ? publish : null,
+        tiktok?.label ? sendTiktok : null,
       ] : null,
       show.status === "rendering" ? null : remove),
     ready ? el("p", { className: "muted", textContent: "On TikTok, choose the slides as photos and add a sound there. Read every slide before you post it." }) : null,
-    show.posts.length ? el("div", { className: "row" }, show.posts.map((post) => external("Open Instagram", post.url, "btn ghost small"))) : null);
+    show.posts.length ? el("div", { className: "row" }, show.posts.map((post) => external(post.provider === "tiktok" ? "Open TikTok" : "Open Instagram", post.url, "btn ghost small"))) : null);
 }
 
 async function editor(ctx) {

@@ -47,6 +47,7 @@ const APPS = {
   reddit: ["Reddit", "Publishes posts and reads comments"],
   youtube: ["YouTube", "Publishes demo videos and reads comments"],
   instagram: ["Instagram", "Publishes demo videos and slides, and reads comments (professional accounts)"],
+  tiktok: ["TikTok", "Sends videos and slides to your drafts, and reads view counts"],
 };
 
 let paddleReady;

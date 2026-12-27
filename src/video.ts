@@ -51,7 +51,7 @@ export function captions(scenes: Scene[]): string {
     .join("\n");
 }
 
-function run(command: string, args: string[]): Promise<string> {
+export function run(command: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true });
     let out = "";
@@ -61,6 +61,11 @@ function run(command: string, args: string[]): Promise<string> {
     child.on("error", () => reject(new Error(`${command} is not installed on this server`)));
     child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${command} failed: ${err.slice(-300)}`))));
   });
+}
+
+/** Turns finished slides into a video, three seconds each, for places that take video only. */
+export async function slidesVideo(dir: string, count: number, out: string): Promise<void> {
+  await run("ffmpeg", ["-v", "error", "-y", "-framerate", "1/3", "-start_number", "1", "-i", path.join(dir, "tall-%d.jpg"), "-frames:v", String(count * 72), "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-movflags", "+faststart", out]);
 }
 
 export type Speak = (text: string) => Promise<Buffer>;

@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import type { Config } from "./config.ts";
 
-export const COMPOSIO_APPS = ["linkedin", "reddit", "youtube", "instagram"] as const;
+export const COMPOSIO_APPS = ["linkedin", "reddit", "youtube", "instagram", "tiktok"] as const;
 export type ComposioApp = (typeof COMPOSIO_APPS)[number];
 
 /** One Composio project can serve several apps, so user ids carry our name. */

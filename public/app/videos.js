@@ -53,6 +53,12 @@ export async function videos(ctx) {
       connected("instagram")
         ? share("instagram", "Instagram", [{ name: "description", label: "Caption", maxLength: 2200, value: about }], "It is posted as a public Reel. Instagram needs a professional account.")
         : null,
+      connected("tiktok")
+        ? share("tiktok", "TikTok", [
+            { name: "description", label: "Caption (used only when posting now)", maxLength: 2200, value: about },
+            { name: "privacy", label: "How", value: "draft", options: [["draft", "As a draft in my TikTok inbox"], ["private", "Post now, visible only to me"]] },
+          ], "As a draft, you finish it in the TikTok app and choose who sees it.")
+        : null,
     ];
     return el("article", { className: "card stack" },
       el("div", { className: "row between" }, el("h3", { textContent: run?.name ?? "Video" }), chip(video.format === "tall" ? "Vertical" : "Landscape", "sky")),
@@ -63,7 +69,7 @@ export async function videos(ctx) {
         video.status === "ready" ? [link("Download", `${base}/video.mp4?download`, "btn small"), link("Captions", `${base}/captions.srt`, "btn ghost small")] : null,
         video.status === "ready" ? publishers : null,
         video.status === "rendering" ? null : remove),
-      video.posts?.length ? el("div", { className: "row" }, video.posts.map((p) => external(`Open ${p.provider === "youtube" ? "YouTube" : "Instagram"}`, p.url, "btn ghost small"))) : null);
+      video.posts?.length ? el("div", { className: "row" }, video.posts.map((p) => external(`Open ${{ youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" }[p.provider]}`, p.url, "btn ghost small"))) : null);
   });
 
   return [head("Videos", "A demo video without recording your screen."), form, cards.length ? el("div", { className: "grid" }, cards) : null];

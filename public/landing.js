@@ -1,9 +1,6 @@
-// Motion and the start form. The page reads fine without it.
+// Motion, the example tabs and the start form. The page reads fine without it.
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 document.documentElement.classList.add("js");
-
-// Positions on the sticker ring (set from script because the CSP forbids style attributes).
-for (const node of document.querySelectorAll("[style-i]")) node.style.setProperty("--i", node.getAttribute("style-i"));
 
 const seen = new IntersectionObserver(
   (entries) => {
@@ -15,47 +12,32 @@ const seen = new IntersectionObserver(
   },
   { threshold: 0.15, rootMargin: "0px 0px -5% 0px" },
 );
-for (const node of document.querySelectorAll(".reveal, .pile")) seen.observe(node);
+for (const node of document.querySelectorAll(".reveal")) seen.observe(node);
 
-// The two words slide out from behind the phone as the section arrives.
-const split = document.querySelector(".split");
-let queued = false;
-function onScroll() {
-  queued = false;
-  if (still) return;
-  const top = split.getBoundingClientRect().top;
-  split.style.setProperty("--open", Math.min(1, Math.max(0, (innerHeight - top) / (innerHeight * 0.85))).toFixed(3));
-}
-addEventListener("scroll", () => {
-  if (!queued) requestAnimationFrame(onScroll);
-  queued = true;
-}, { passive: true });
-onScroll();
-
-// Screens rotate on their own, pause while pointed at, and respond to clicks.
-const screens = [...document.querySelectorAll(".scr")];
-const dots = [...document.querySelectorAll(".dots button")];
-const carousel = document.querySelector(".carousel");
-let front = 1;
+// The phone's examples take turns until someone picks one.
+const tabs = [...document.querySelectorAll(".seg button")];
+const stage = document.querySelector(".stage");
+let current = 0;
 let held = false;
-function showScreen(index) {
-  front = (index + screens.length) % screens.length;
-  screens.forEach((node, i) => (node.dataset.pos = String((i - front + 4) % 3)));
-  dots.forEach((dot, i) => dot.setAttribute("aria-current", String(i === front)));
+let chosen = false;
+function show(index) {
+  current = index % tabs.length;
+  tabs.forEach((tab, i) => {
+    tab.setAttribute("aria-pressed", String(i === current));
+    document.getElementById(`pane-${tab.dataset.pane}`).hidden = i !== current;
+  });
 }
-screens.forEach((node, i) => (node.onclick = () => showScreen(i)));
-dots.forEach((dot, i) => (dot.onclick = () => showScreen(i)));
-carousel.onpointerenter = () => (held = true);
-carousel.onpointerleave = () => (held = false);
-if (!still) setInterval(() => held || document.hidden || showScreen(front + 1), 3600);
-showScreen(1);
+tabs.forEach((tab, i) => (tab.onclick = () => ((chosen = true), show(i))));
+stage.onpointerenter = () => (held = true);
+stage.onpointerleave = () => (held = false);
+if (!still) setInterval(() => held || chosen || document.hidden || show(current + 1), 4200);
 
 // Keep what was typed through sign-up.
 let signedIn = false;
 document.getElementById("start").onsubmit = (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
-  // "go" asks the app to start at once: the visitor has already pressed Analyze
+  // "go" asks the app to start at once: the visitor has already asked for it here
   sessionStorage.setItem("pending-run", JSON.stringify({ repo: form.get("repo"), appUrl: form.get("appUrl"), go: true }));
   location.href = signedIn ? "/app#/launch" : "/login?mode=signup";
 };

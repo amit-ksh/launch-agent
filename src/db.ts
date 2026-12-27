@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS video_posts (video_id TEXT NOT NULL REFERENCES videos
 CREATE TABLE IF NOT EXISTS post_ideas (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slideshows (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, data TEXT NOT NULL, status TEXT NOT NULL, step TEXT NOT NULL, error TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slideshow_posts (slideshow_id TEXT NOT NULL REFERENCES slideshows(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, provider TEXT NOT NULL, external_id TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS week_items (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, at INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', ref_id TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS results (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, ref TEXT NOT NULL, views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER, typed INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL DEFAULT '', url TEXT, at TEXT NOT NULL, PRIMARY KEY (user_id, ref));
 CREATE TABLE IF NOT EXISTS activity (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, PRIMARY KEY (user_id, day));
 CREATE TABLE IF NOT EXISTS first_paid (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, at TEXT NOT NULL);
@@ -32,7 +33,12 @@ CREATE INDEX IF NOT EXISTS clicks_code ON clicks(code, at);
 `;
 
 /** Columns added after a table was first made. Existing databases get them on start. */
-const ADDED: [string, string, string][] = [["video_posts", "external_id", "TEXT"]];
+const ADDED: [string, string, string][] = [
+  ["video_posts", "external_id", "TEXT"],
+  ["slideshows", "publish_at", "INTEGER"],
+  ["slideshows", "publish_to", "TEXT"],
+  ["slideshows", "publish_error", "TEXT"],
+];
 
 type Value = string | number | null;
 

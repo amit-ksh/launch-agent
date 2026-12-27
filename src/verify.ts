@@ -27,6 +27,17 @@ export function verifyClaims(claims: Claim[], sources: SourceFile[]): VerifiedCl
 
 const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g) ?? [];
 
+/** The same checks as a kit draft, for one post on its own */
+export function checkDraft(name: string, draft: Draft, claims: VerifiedClaim[]): string[] {
+  const known = new Map(claims.map((claim) => [claim.id, claim]));
+  const warnings: string[] = [];
+  if (!draft.claimIds.length) warnings.push(`${name} cites no source. Check it by hand`);
+  const supported = new Set(draft.claimIds.flatMap((id) => numbers(`${known.get(id)?.quote ?? ""} ${known.get(id)?.text ?? ""}`)));
+  const loose = numbers(draft.text.replace(/https?:\/\/\S+/g, "")).filter((n) => !supported.has(n));
+  if (loose.length) warnings.push(`${name} states ${[...new Set(loose)].join(", ")}, which its sources do not show`);
+  return warnings;
+}
+
 /** Flags drafts that cite nothing, cite unknown claims, or state numbers no source contains. */
 export function checkKit(kit: Kit, claims: VerifiedClaim[]): string[] {
   const known = new Map(claims.map((claim) => [claim.id, claim]));

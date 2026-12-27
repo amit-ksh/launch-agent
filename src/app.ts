@@ -16,7 +16,8 @@ import { bestFormats, listResults, providerName, saveResult } from "./results.ts
 import { parseRepo } from "./sources/github.ts";
 import { classify, groupIdeas, parsePasted, weeklyPlan } from "./studio.ts";
 import type { Idea, Kit, Model, Run, Slide } from "./types.ts";
-import { checkKit, checkSlides } from "./verify.ts";
+import { SLIDE_DAYS, TEXT_DAYS, writeTextPosts, type TextDraft } from "./week.ts";
+import { checkDraft, checkKit, checkSlides } from "./verify.ts";
 import { captions, deepgramSpeaker, renderVideo, slidesVideo, type Format, type Speak } from "./video.ts";
 import { zip } from "./zip.ts";
 
@@ -83,6 +84,9 @@ export function createApp(config: Config, deps: AppDeps) {
       .catch((error) => console.error(error))
       .finally(() => active.delete(id));
   };
+
+  const queued = new Set<string>();
+  let drawing = Promise.resolve();
 
   // ---- runs ----------------------------------------------------------------
   const runDir = (id: string) => path.join(config.dataDir, "runs", id);
@@ -250,7 +254,7 @@ export function createApp(config: Config, deps: AppDeps) {
     const run = loadRun(ctx.user.id, ctx.params.id);
     const videos = db.all<{ id: string }>("SELECT id FROM videos WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
     const shows = db.all<{ id: string }>("SELECT id FROM slideshows WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
-    if (active.has(run.id) || [...videos, ...shows].some((job) => active.has(job.id))) throw new HttpError(409, "Wait for the run to finish");
+    if (active.has(run.id) || [...videos, ...shows].some((job) => active.has(job.id) || queued.has(job.id))) throw new HttpError(409, "Wait for the run to finish");
     for (const show of shows) await rm(showDir(show.id), { recursive: true, force: true });
     for (const video of videos) await rm(path.join(config.dataDir, "videos", video.id), { recursive: true, force: true });
     db.run("DELETE FROM videos WHERE run_id = ? AND user_id = ?", run.id, ctx.user.id);
@@ -417,7 +421,7 @@ export function createApp(config: Config, deps: AppDeps) {
   router.add("GET", "/api/slideshows", (ctx) => {
     const sent = showPosts(ctx.user.id);
     return db.all<SlideshowRow>("SELECT * FROM slideshows WHERE user_id = ? ORDER BY created_at DESC", ctx.user.id).map((row) => {
-      const stopped = row.status === "rendering" && !active.has(row.id);
+      const stopped = row.status === "rendering" && !active.has(row.id) && !queued.has(row.id);
       return {
         id: row.id, runId: row.run_id, createdAt: row.created_at, step: row.step, ...(JSON.parse(row.data) as Slideshow),
         status: stopped ? "failed" : row.status,
@@ -450,21 +454,7 @@ export function createApp(config: Config, deps: AppDeps) {
       throw error;
     }
     db.run("INSERT INTO slideshows (id, user_id, run_id, data, status, step, created_at) VALUES (?, ?, ?, ?, 'rendering', 'Starting', ?)", id, ctx.user.id, run.id, JSON.stringify(show), now());
-    background(
-      id,
-      async () => {
-        await mkdir(showDir(id), { recursive: true });
-        await drawSlides({
-          slides, look: show.look, address: run.appUrl.replace(/^https?:\/\//, "").replace(/\/$/, ""), imageDir: runDir(run.id), outDir: showDir(id),
-          onStep: (step) => void db.run("UPDATE slideshows SET step = ? WHERE id = ?", step, id),
-        });
-        db.run("UPDATE slideshows SET status = 'ready', step = 'Ready' WHERE id = ?", id);
-      },
-      (error) => {
-        billing.refund(ctx.user.id, "slideshow");
-        db.run("UPDATE slideshows SET status = 'failed', step = 'Failed', error = ? WHERE id = ?", error.message, id);
-      },
-    );
+    background(id, () => drawShow(id, run, show), (error) => failShow(ctx.user.id, id, error));
     ctx.json({ id }, 202);
   });
   router.add("GET", "/api/slideshows/:id/slide/:name", async (ctx) => {
@@ -473,6 +463,18 @@ export function createApp(config: Config, deps: AppDeps) {
     if (!names.includes(ctx.params.name)) throw new HttpError(404, "Not found");
     await sendFile(ctx.res, path.join(showDir(row.id), ctx.params.name), "image/jpeg");
   });
+  async function drawShow(id: string, run: Run, show: Slideshow): Promise<void> {
+    await mkdir(showDir(id), { recursive: true });
+    await drawSlides({
+      slides: show.slides, look: show.look, address: run.appUrl.replace(/^https?:\/\//, "").replace(/\/$/, ""), imageDir: runDir(run.id), outDir: showDir(id),
+      onStep: (step) => void db.run("UPDATE slideshows SET step = ? WHERE id = ?", step, id),
+    });
+    db.run("UPDATE slideshows SET status = 'ready', step = 'Ready' WHERE id = ?", id);
+  }
+  function failShow(userId: string, id: string, error: Error): void {
+    billing.refund(userId, "slideshow");
+    db.run("UPDATE slideshows SET status = 'failed', step = 'Failed', error = ? WHERE id = ?", error.message, id);
+  }
   const slideImages = (id: string, size: Size, count: number) => Promise.all(Array.from({ length: count }, (_, i) => readFile(path.join(showDir(id), slideFile(size, i)))));
   router.add("GET", "/api/slideshows/:id/slides.zip", async (ctx) => {
     const { row, show } = loadShow(ctx);
@@ -523,10 +525,151 @@ export function createApp(config: Config, deps: AppDeps) {
   });
   router.add("DELETE", "/api/slideshows/:id", async (ctx) => {
     const { row } = loadShow(ctx);
-    if (active.has(row.id) || sending.has(row.id)) throw new HttpError(409, "Wait for the slides to finish");
+    if (active.has(row.id) || queued.has(row.id) || sending.has(row.id)) throw new HttpError(409, "Wait for the slides to finish");
     db.run("DELETE FROM slideshows WHERE id = ?", row.id);
     await rm(showDir(row.id), { recursive: true, force: true });
     return { deleted: true };
+  });
+
+  // ---- the week ------------------------------------------------------------
+  interface WeekRow { id: string; user_id: string; run_id: string; at: number; kind: "slides" | "post"; data: string; status: string; ref_id: string | null }
+  type WeekData = Idea & TextDraft & { warnings: string[] };
+  const loadItem = (ctx: Ctx) => {
+    const row = db.get<WeekRow>("SELECT * FROM week_items WHERE id = ? AND user_id = ?", ctx.params.id, ctx.user.id);
+    if (!row) throw new HttpError(404, "Draft not found");
+    return row;
+  };
+  /** What became of an approved draft */
+  function outcome(row: WeekRow): { outcome?: string; problem?: string; url?: string; done?: boolean; busy?: boolean } {
+    if (row.status !== "approved" || !row.ref_id) return {};
+    if (row.kind === "post") {
+      const post = db.get<{ status: string; url: string | null; error: string | null }>("SELECT status, url, error FROM posts WHERE id = ?", row.ref_id);
+      if (!post) return { problem: "Deleted from Posts" };
+      if (post.status === "published") return { outcome: "Posted", url: post.url ?? undefined, done: true };
+      if (post.status === "failed") return { outcome: "Not sent", problem: post.error ?? undefined };
+      return { outcome: post.status === "scheduled" ? "Scheduled in Posts" : "Ready in Posts" };
+    }
+    const show = db.get<{ status: string; error: string | null; publish_to: string | null; publish_error: string | null }>("SELECT status, error, publish_to, publish_error FROM slideshows WHERE id = ?", row.ref_id);
+    if (!show) return { problem: "Deleted from Slides" };
+    const sent = db.get<{ url: string; provider: string }>("SELECT url, provider FROM slideshow_posts WHERE slideshow_id = ?", row.ref_id);
+    if (sent) return { outcome: sent.provider === "tiktok" ? "Sent to TikTok" : "Posted", url: sent.url, done: true };
+    if (show.status === "rendering") return queued.has(row.ref_id) ? { outcome: "Making the slides", busy: true } : { problem: "Interrupted. Undo and approve again" };
+    if (show.status === "failed") return { problem: show.error ?? "The slides could not be made" };
+    if (show.publish_error) return { outcome: "Not sent", problem: show.publish_error };
+    return { outcome: show.publish_to ? `Goes to ${show.publish_to === "tiktok" ? "TikTok" : "Instagram"}` : "Slides ready to post" };
+  }
+
+  router.add("GET", "/api/week", (ctx) =>
+    db.all<WeekRow>("SELECT * FROM week_items WHERE user_id = ? ORDER BY at LIMIT 40", ctx.user.id)
+      // Yesterday's undecided drafts have had their day.
+      .filter((row) => row.at > Date.now() - 86_400_000 || row.status === "approved")
+      .filter((row) => row.at > Date.now() - 7 * 86_400_000)
+      .map((row) => ({ id: row.id, at: row.at, kind: row.kind, status: row.status, data: JSON.parse(row.data) as WeekData, ...outcome(row) })),
+  );
+  router.add("POST", "/api/week", async (ctx) => {
+    const body = await ctx.body();
+    const run = loadRun(ctx.user.id, String(body.runId ?? ""));
+    if (!run.profile) throw new HttpError(409, "Analyze the product first");
+    if (!keptClaims(run).length) throw new HttpError(409, "Keep at least one claim first");
+    const times = (Array.isArray(body.times) ? body.times : []).map(Number);
+    if (times.length !== 7 || times.some((t) => !(t > Date.now() - 86_400_000 && t < Date.now() + 15 * 86_400_000))) throw new HttpError(400, "Pick seven days in the next two weeks");
+    const id = randomUUID();
+    begin(id, ctx.user.id);
+    try {
+      billing.spend(ctx.user.id, "ai");
+      const worked = whatWorked(ctx.user.id);
+      const used = postIdeas(ctx.user.id).filter((idea) => idea.runId === run.id).slice(0, 20).map((idea) => idea.slides[0].text);
+      const [ideas, texts] = await Promise.all([writeIdeas(deps.model, run, { used, worked }), writeTextPosts(deps.model, run, worked)]).catch((error) => {
+        billing.refund(ctx.user.id, "ai");
+        throw new HttpError(502, `Writing the week failed: ${error.message}`);
+      });
+      // Undecided drafts make way for the new ones. Approved days are left as they are.
+      db.run("DELETE FROM week_items WHERE user_id = ? AND status <> 'approved'", ctx.user.id);
+      const taken = new Set(db.all<{ at: number }>("SELECT at FROM week_items WHERE user_id = ?", ctx.user.id).map((row) => new Date(row.at).toDateString()));
+      const drafts = [
+        ...ideas.slice(0, SLIDE_DAYS.length).map((idea, i) => ({ day: SLIDE_DAYS[i], kind: "slides", data: { ...idea, warnings: checkSlides(idea.slides, idea.caption, keptClaims(run), run.profile!.name) } })),
+        ...texts.map((text, i) => ({ day: TEXT_DAYS[i], kind: "post", data: text })),
+      ].filter((draft) => !taken.has(new Date(times[draft.day]).toDateString()));
+      for (const draft of drafts) {
+        db.run("INSERT INTO week_items (id, user_id, run_id, at, kind, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", randomUUID(), ctx.user.id, run.id, times[draft.day], draft.kind, JSON.stringify(draft.data), now());
+      }
+      return { added: drafts.length };
+    } finally {
+      active.delete(id);
+    }
+  });
+  router.add("PATCH", "/api/week/:id", async (ctx) => {
+    const row = loadItem(ctx);
+    if (row.status !== "waiting") throw new HttpError(409, "Undo it before editing");
+    const body = await ctx.body();
+    const run = loadRun(ctx.user.id, row.run_id);
+    const data = JSON.parse(row.data) as WeekData;
+    if (row.kind === "post") {
+      const text = String(body.text ?? "").trim();
+      if (!text || postLength(data.channel, text) > LIMITS[data.channel]) throw new HttpError(400, text ? `Too long for ${data.channel}` : "Write something first");
+      Object.assign(data, { text, title: String(body.title ?? data.title).trim().slice(0, 300), warnings: checkDraft("This post", { text, claimIds: data.claimIds }, keptClaims(run)) });
+    } else {
+      const words = Array.isArray(body.slides) ? body.slides : [];
+      const slides = cleanSlides(data.slides.map((slide, i) => ({ ...slide, text: words[i] ?? slide.text })), run);
+      if (slides.length < MIN_SLIDES) throw new HttpError(400, `A slideshow needs at least ${MIN_SLIDES} slides`);
+      const caption = String(body.caption ?? data.caption).trim();
+      if ([...caption].length > MAX_CAPTION) throw new HttpError(400, `The caption can have up to ${MAX_CAPTION} characters`);
+      Object.assign(data, { slides, caption, warnings: checkSlides(slides, caption, keptClaims(run), run.profile!.name) });
+    }
+    db.run("UPDATE week_items SET data = ? WHERE id = ?", JSON.stringify(data), row.id);
+    return { ok: true };
+  });
+  router.add("POST", "/api/week/:id/approve", async (ctx) => {
+    const row = loadItem(ctx);
+    if (row.status !== "waiting") throw new HttpError(409, "Already decided");
+    const { to } = await ctx.body<{ to?: string }>();
+    const data = JSON.parse(row.data) as WeekData;
+    const later = row.at > Date.now();
+    let ref: string;
+    if (row.kind === "post") {
+      ref = randomUUID();
+      db.run("INSERT INTO posts (id, user_id, run_id, channel, title, body, status, scheduled_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ref, ctx.user.id, row.run_id, data.channel, data.title, data.text, later ? "scheduled" : "approved", later ? row.at : null, now());
+    } else {
+      const provider = to === "instagram" || to === "tiktok" ? to : null;
+      if (provider && !connection(ctx.user.id, provider)) throw new HttpError(409, "Connect the account first");
+      const run = loadRun(ctx.user.id, row.run_id);
+      const show: Slideshow = { format: data.format, slides: cleanSlides(data.slides, run), caption: data.caption, look: "bright", warnings: data.warnings };
+      if (show.slides.length < MIN_SLIDES) throw new HttpError(409, "Its claims or pictures are gone. Fill the week again");
+      billing.spend(ctx.user.id, "slideshow");
+      ref = randomUUID();
+      db.run("INSERT INTO slideshows (id, user_id, run_id, data, status, step, publish_at, publish_to, created_at) VALUES (?, ?, ?, ?, 'rendering', 'Waiting', ?, ?, ?)",
+        ref, ctx.user.id, run.id, JSON.stringify(show), provider ? Math.max(row.at, Date.now()) : null, provider, now());
+      const id = ref;
+      queued.add(id);
+      drawing = drawing
+        .then(() => drawShow(id, run, show))
+        .catch((error) => failShow(ctx.user.id, id, error))
+        .catch((error) => console.error(error))
+        .finally(() => queued.delete(id));
+    }
+    db.run("UPDATE week_items SET status = 'approved', ref_id = ? WHERE id = ?", ref, row.id);
+    return { ok: true };
+  });
+  router.add("POST", "/api/week/:id/skip", (ctx) => {
+    const row = loadItem(ctx);
+    if (row.status !== "waiting") throw new HttpError(409, "Already decided");
+    db.run("UPDATE week_items SET status = 'skipped' WHERE id = ?", row.id);
+    return { ok: true };
+  });
+  router.add("POST", "/api/week/:id/undo", async (ctx) => {
+    const row = loadItem(ctx);
+    if (row.status === "approved" && row.ref_id) {
+      if (outcome(row).done) throw new HttpError(409, "It has already gone out");
+      if (queued.has(row.ref_id) || sending.has(row.ref_id)) throw new HttpError(409, "Wait for the slides to finish");
+      if (row.kind === "post") db.run("DELETE FROM posts WHERE id = ? AND user_id = ? AND status NOT IN ('published','publishing')", row.ref_id, ctx.user.id);
+      else {
+        db.run("DELETE FROM slideshows WHERE id = ? AND user_id = ?", row.ref_id, ctx.user.id);
+        await rm(showDir(row.ref_id), { recursive: true, force: true });
+      }
+    }
+    db.run("UPDATE week_items SET status = 'waiting', ref_id = NULL WHERE id = ?", row.id);
+    return { ok: true };
   });
 
   // ---- connections ---------------------------------------------------------
@@ -770,6 +913,29 @@ export function createApp(config: Config, deps: AppDeps) {
         await publishPost(post);
       } catch (error) {
         db.run("UPDATE posts SET status = 'failed', error = ? WHERE id = ? AND status = 'scheduled'", (error as Error).message, post.id);
+      }
+    }
+    await publishDueSlides();
+  }
+  /** Slides approved for a time and a place */
+  async function publishDueSlides(): Promise<void> {
+    const due = db.all<SlideshowRow & { user_id: string; publish_at: number; publish_to: "instagram" | "tiktok" }>(
+      `SELECT * FROM slideshows s WHERE status = 'ready' AND publish_to IS NOT NULL AND publish_at <= ? AND publish_error IS NULL
+       AND NOT EXISTS (SELECT 1 FROM slideshow_posts p WHERE p.slideshow_id = s.id) ORDER BY publish_at LIMIT 5`, Date.now());
+    for (const row of due) {
+      const problem = (text: string | null) => db.run("UPDATE slideshows SET publish_error = ? WHERE id = ?", text, row.id);
+      if (Date.now() - row.publish_at > LATE) {
+        problem("Not sent: the app was not running at the set time. Publish it from Slides.");
+        continue;
+      }
+      // Marked before sending, so a restart halfway can never post it twice.
+      problem("Stopped while sending. Check the account before publishing it again.");
+      try {
+        const show = JSON.parse(row.data) as Slideshow;
+        await sendSlides(row.user_id, row.id, show, row.publish_to, show.caption);
+        problem(null);
+      } catch (error) {
+        problem((error as Error).message);
       }
     }
   }

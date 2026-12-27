@@ -37,6 +37,7 @@ const model = (async ({ schema, prompt }: { schema: any; prompt: string }) => {
     const ids = [...prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
     return { ideas: [{ existingId: "not-real", title: "Export to PDF", detail: "Asked for", kind: "feature", commentIds: ids }] };
   }
+  if (props.textPosts) return { textPosts: [{ channel: "X", title: "", text: "Track focus time in your browser", claimIds: ["c1"] }, { channel: "Reddit", title: "", text: "I built a timer, what do you think?", claimIds: ["c1"] }] };
   if (props.postIdeas) {
     const slides = [{ text: "How many tabs are open?", claimIds: [], picture: "" }, { text: "Mine was worse", claimIds: [], picture: "" }, { text: "Timer tracks focus time", claimIds: ["c1", "c9"], picture: "made-up.png" }];
     const idea = { format: "question", why: "Easy to answer.", slides, caption: "Be honest.", hashtags: ["#focus", "study tips", "focus"] };
@@ -711,6 +712,57 @@ test("results are read from connected accounts, typed where they cannot be, and 
       assert.deepEqual([by["tiktok:55"].views, by["post:l1"].views, by["post:l1"].typed], [1200, 90, true]);
       assert.deepEqual(best.map((f: any) => f.where), ["TikTok", "LinkedIn", "Reddit"]);
       assert.equal((await b("GET", "/api/results")).body.items.length, 0);
+    } finally {
+      composioReply = undefined;
+    }
+  }));
+
+test("a week of drafts goes nowhere until each is approved, and approved slides post on time once", () =>
+  withApp({ COMPOSIO_API_KEY: "ck", PUBLIC_URL: "http://localhost" }, async (app, user) => {
+    const a = await user("one@example.com");
+    const b = await user("two@example.com");
+    const me = (await a("GET", "/api/me")).body.user;
+    const run = await analysed(a);
+    const day = 86_400_000;
+    const times = Array.from({ length: 7 }, (_, i) => Date.now() + (i + 1) * day);
+    assert.equal((await a("POST", "/api/week", { runId: run.id, times: times.slice(1) })).status, 400);
+    assert.equal((await b("POST", "/api/week", { runId: run.id, times })).status, 404);
+    // The stand-in model returns one usable slideshow idea and two text posts.
+    assert.equal((await a("POST", "/api/week", { runId: run.id, times })).body.added, 3);
+    assert.equal((await a("GET", "/api/posts")).body.length, 0);
+    const items = (await a("GET", "/api/week")).body;
+    const slides = items.find((i: any) => i.kind === "slides");
+    const [x, reddit] = items.filter((i: any) => i.kind === "post");
+    assert.equal(reddit.data.title, "I built Timer");
+    for (const action of ["approve", "skip", "undo"]) assert.equal((await b("POST", `/api/week/${x.id}/${action}`, {})).status, 404);
+
+    assert.equal((await a("POST", `/api/week/${slides.id}/approve`, { to: "instagram" })).status, 409, "not connected");
+    app.db.run("INSERT INTO connections (user_id, provider, label, data, created_at) VALUES (?, 'tiktok', '@t', ?, ?)", me.id, app.db.seal({ accessToken: "", expiresAt: Number.MAX_SAFE_INTEGER, composio: "ca_t", label: "@t" }), new Date().toISOString());
+    assert.equal((await a("POST", `/api/week/${slides.id}/approve`, { to: "tiktok" })).status, 200);
+    assert.equal((await a("POST", `/api/week/${slides.id}/approve`, {})).status, 409);
+    assert.equal((await a("POST", `/api/week/${x.id}/approve`, {})).status, 200);
+    assert.equal((await a("POST", `/api/week/${reddit.id}/skip`, {})).status, 200);
+    assert.deepEqual((await a("GET", "/api/posts")).body.map((p: any) => [p.channel, p.status]), [["X", "scheduled"]]);
+    await until(a, "/api/slideshows", (list) => list[0].status === "ready");
+
+    let uploads = 0;
+    composioReply = (url) => {
+      if (url.endsWith("/files/upload/request")) return Response.json({ key: "files/s.mp4" });
+      if (url.endsWith("/TIKTOK_UPLOAD_VIDEO")) return Response.json({ successful: true, data: { publish_id: `p${++uploads}` } });
+      return new Response("{}", { status: 404 });
+    };
+    try {
+      await app.publishDue();
+      assert.equal(uploads, 0, "not due yet");
+      app.db.run("UPDATE slideshows SET publish_at = ?", Date.now() - 1000);
+      await app.publishDue();
+      await app.publishDue();
+      assert.equal(uploads, 1);
+      const now = (await a("GET", "/api/week")).body.find((i: any) => i.id === slides.id);
+      assert.deepEqual([now.outcome, now.done], ["Sent to TikTok", true]);
+      assert.equal((await a("POST", `/api/week/${slides.id}/undo`, {})).status, 409);
+      assert.equal((await a("POST", `/api/week/${x.id}/undo`, {})).status, 200);
+      assert.equal((await a("GET", "/api/posts")).body.length, 0);
     } finally {
       composioReply = undefined;
     }

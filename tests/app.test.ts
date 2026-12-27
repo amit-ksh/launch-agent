@@ -77,6 +77,11 @@ const deps: AppDeps = {
     await writeFile(path.join(outDir, "captions.srt"), "srt");
     return { seconds: 12 };
   },
+  renderDemo: async ({ outDir, hook, lines }) => {
+    await writeFile(path.join(outDir, "video.mp4"), `${hook}|${lines.join(",")}`);
+    await writeFile(path.join(outDir, "captions.srt"), "srt");
+    return { seconds: 9 };
+  },
   slidesVideo: async (_dir, _count, out) => {
     await writeFile(out, "slidesmp4");
   },
@@ -766,6 +771,26 @@ test("a week of drafts goes nowhere until each is approved, and approved slides 
     } finally {
       composioReply = undefined;
     }
+  }));
+
+test("a recording upload must really be a video, and becomes a demo only its owner can see", () =>
+  withApp({}, async (app, user, base) => {
+    const a = await user("one@example.com");
+    const run = await analysed(a);
+    const cookie = (await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "one@example.com", password: "long-password-1" }) })).headers.get("set-cookie")!.split(";")[0];
+    const send = (type: string, body: Uint8Array, headers: Record<string, string> = {}) =>
+      fetch(`${base}/api/recordings?runId=${run.id}&hook=Watch%20this`, { method: "POST", headers: { "content-type": type, cookie, ...headers }, body: new Uint8Array(body) });
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(20)]);
+    assert.equal((await send("text/plain", mp4)).status, 415);
+    assert.equal((await send("video/mp4", mp4, { origin: "https://evil.example" })).status, 403);
+    assert.equal((await send("video/mp4", Buffer.from("#EXTM3U\nfile:///etc/passwd\n"))).status, 400);
+    assert.equal((await send("video/mp4", mp4)).status, 202);
+    const [video] = await until<any>(a, "/api/videos", (list) => list[0].status === "ready");
+    assert.equal(video.format, "demo");
+    assert.equal((await a("GET", `/api/videos/${video.id}/video.mp4`)).body, "Watch this|Tracks focus");
+    const b = await user("two@example.com");
+    assert.equal((await b("GET", `/api/videos/${video.id}/video.mp4`)).status, 404);
+    assert.equal((await a("GET", "/api/me")).body.usage.video.used, 1, "the refused upload was not counted");
   }));
 
 test("the target numbers count people who tried, paid and came back", () =>

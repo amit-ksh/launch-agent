@@ -1,5 +1,6 @@
 import http from "node:http";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -25,6 +26,8 @@ export interface Ctx {
   /** Set on routes that require sign-in */
   user: User;
   ip: string;
+  /** Streams the request body to a file, up to the route's limit */
+  save: (file: string) => Promise<number>;
   raw: () => Promise<string>;
   body: <T = Record<string, unknown>>() => Promise<T>;
   json: (value: unknown, status?: number) => void;
@@ -41,14 +44,16 @@ interface Route {
   /** Webhooks are authenticated by signature, so the browser checks do not apply */
   external: boolean;
   maxBytes: number;
+  /** A route that takes a file instead of JSON: the content types it accepts */
+  accept?: RegExp;
 }
 
 export class Router {
   routes: Route[] = [];
-  add(method: string, pattern: string, handler: Handler, options: { open?: boolean; external?: boolean; maxBytes?: number } = {}): void {
+  add(method: string, pattern: string, handler: Handler, options: { open?: boolean; external?: boolean; maxBytes?: number; accept?: RegExp } = {}): void {
     const keys: string[] = [];
     const source = pattern.replace(/:(\w+)/g, (_, key: string) => (keys.push(key), "([\\w.-]+)"));
-    this.routes.push({ method, pattern: new RegExp(`^${source}$`), keys, handler, open: Boolean(options.open), external: Boolean(options.external), maxBytes: options.maxBytes ?? 200_000 });
+    this.routes.push({ method, pattern: new RegExp(`^${source}$`), keys, handler, open: Boolean(options.open), external: Boolean(options.external), maxBytes: options.maxBytes ?? 200_000, accept: options.accept });
   }
 }
 
@@ -104,7 +109,11 @@ export function createServer({ router, publicDir, publicUrl, currentUser, paddle
 
       if (req.method !== "GET" && !route.external) {
         // JSON forces a preflight on cross-site requests; the Origin check is a second lock.
-        if (req.method !== "DELETE" && !req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON");
+        // So does a video type, which no plain web form can send.
+        const type = req.headers["content-type"] ?? "";
+        if (route.accept) {
+          if (!route.accept.test(type)) throw new HttpError(415, "Send a video file");
+        } else if (req.method !== "DELETE" && !type.startsWith("application/json")) throw new HttpError(415, "Send JSON");
         const origin = req.headers.origin;
         // Behind a proxy the Host header can be an internal name, so our own public address also counts.
         if (origin && origin !== new URL(publicUrl).origin && URL.parse(origin)?.host !== req.headers.host) throw new HttpError(403, "Cross-site request refused");
@@ -133,6 +142,18 @@ export function createServer({ router, publicDir, publicUrl, currentUser, paddle
         ip: String(req.headers["fly-client-ip"] ?? req.socket.remoteAddress ?? ""),
         params: Object.fromEntries(route.keys.map((key, i) => [key, match[i + 1]])),
         raw,
+        // Written to disk as it arrives, so a large upload never sits in memory.
+        save: async (file: string) => {
+          let size = 0;
+          await pipeline(req, async function* (chunks) {
+            for await (const chunk of chunks) {
+              size += chunk.length;
+              if (size > route.maxBytes) throw new HttpError(413, `The file is larger than ${Math.round(route.maxBytes / 1_000_000)} MB`);
+              yield chunk;
+            }
+          }, createWriteStream(file));
+          return size;
+        },
         body: async () => {
           const text = await raw();
           try {

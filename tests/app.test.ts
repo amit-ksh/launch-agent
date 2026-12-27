@@ -827,7 +827,7 @@ test("a new WorkOS account needs the invite code; an existing one does not", () 
       workosUser = { id: "user_2", email: "old@example.com", email_verified: true };
       assert.equal(await signIn(""), "/app", "a password account moves over by its verified address");
       const out = await fetch(`${base}/api/auth/logout`, { method: "POST", headers: { "content-type": "application/json", cookie: session }, body: "{}" });
-      assert.equal((await out.json()).next, "https://api.workos.com/user_management/sessions/logout?session_id=session_01");
+      assert.equal((await out.json()).next, "https://api.workos.com/user_management/sessions/logout?session_id=session_01&return_to=http%3A%2F%2Flocalhost%2F", "signing out comes back to this copy of the app");
     } finally {
       workosUser = undefined;
     }

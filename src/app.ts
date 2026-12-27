@@ -458,7 +458,8 @@ export function createApp(config: Config, deps: AppDeps) {
     try {
       billing.spend(ctx.user.id, "ai");
       const used = postIdeas(ctx.user.id).filter((idea) => idea.runId === run.id).slice(0, 20).map((idea) => idea.slides[0].text);
-      const ideas = await writeIdeas(deps.model, run, { note: String(body.note ?? "").trim().slice(0, 500), used, worked: whatWorked(ctx.user.id) }).catch((error) => {
+      const like = String(body.like ?? "").trim().slice(0, 2000);
+      const ideas = await writeIdeas(deps.model, run, { note: String(body.note ?? "").trim().slice(0, 500), used, worked: whatWorked(ctx.user.id), like }).catch((error) => {
         billing.refund(ctx.user.id, "ai");
         throw new HttpError(502, `Writing ideas failed: ${error.message}`);
       });

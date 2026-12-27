@@ -1,6 +1,6 @@
 import { api, ask, button, chip, copy, el, empty, external, field, head, link, sticker, toast } from "./core.js";
 
-const FORMATS = { pov: ["POV", "butter"], finger: ["Put a finger down", "pink"], question: ["Question", "sky"], take: ["Hot take", "tang"], relatable: ["Relatable", "mint"], steps: ["Step by step", "sky"] };
+const FORMATS = { pov: ["POV", "butter"], finger: ["Put a finger down", "pink"], question: ["Question", "sky"], take: ["Hot take", "tang"], relatable: ["Relatable", "mint"], steps: ["Step by step", "sky"], remix: ["Your example", "butter"] };
 const LOOKS = [["bright", "Bright"], ["paper", "Paper"], ["night", "Night"]];
 const MIN = 3;
 const MAX = 8;
@@ -78,6 +78,19 @@ async function overview(ctx) {
   const note = el("input", { maxLength: 500, placeholder: "Optional: something to push, or to avoid" });
   const mine = ideas.filter((idea) => idea.runId === run.id);
 
+  const like = el("textarea", { rows: 4, maxLength: 2000, placeholder: "Paste the words of a post you liked, one slide per line" });
+  const remake = el("details", { className: "remake" },
+    el("summary", { textContent: "Or remake a post you liked" }),
+    el("div", { className: "stack" },
+      el("p", { className: "muted", textContent: "You get the same shape with your own claims. Its sentences are not copied." }),
+      like,
+      el("div", { className: "row" }, button("Remake it", async () => {
+        if (!like.value.trim()) return toast("Paste the post first", true);
+        toast("Remaking it with your product");
+        const { added } = await api("/api/post-ideas", { method: "POST", body: { runId: run.id, note: note.value, like: like.value } });
+        toast(`${added} version${added === 1 ? "" : "s"} added`);
+        ctx.reload();
+      }, "btn small"))));
   const form = el("section", { className: "card pink stack" },
     el("h2", { textContent: "Get post ideas" }),
     el("p", { textContent: "Five ideas in formats people already swipe through. You edit the words before anything is made." }),
@@ -87,7 +100,8 @@ async function overview(ctx) {
       const { added } = await api("/api/post-ideas", { method: "POST", body: { runId: run.id, note: note.value } });
       toast(`${added} idea${added === 1 ? "" : "s"} added`);
       ctx.reload();
-    }, "btn tang")));
+    }, "btn tang")),
+    remake);
 
   const cards = mine.map((idea) => el("article", { className: "card stack idea-card" },
     el("div", { className: "row between" }, badge(idea.format), el("span", { className: "count", textContent: `${idea.slides.length} slides` })),

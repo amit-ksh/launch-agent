@@ -459,7 +459,7 @@ test("a video is published only by its owner, private unless chosen otherwise", 
       executed.push({ tool, args: body.arguments });
       if (fail) return Response.json({ successful: false, error: "quota exceeded" });
       if (tool === "INSTAGRAM_GET_USER_INFO") return Response.json({ successful: true, data: { id: "178", username: "maker" } });
-      if (tool === "YOUTUBE_UPLOAD_VIDEO") return Response.json({ successful: true, data: { response_data: { id: "vid123" } } });
+      if (tool === "YOUTUBE_MULTIPART_UPLOAD_VIDEO") return Response.json({ successful: true, data: { response_data: { id: "vid123" } } });
       if (tool === "INSTAGRAM_GET_IG_MEDIA") return Response.json({ successful: true, data: { permalink: "https://www.instagram.com/reel/abc/" } });
       return Response.json({ successful: true, data: { id: "555" } });
     };
@@ -476,9 +476,9 @@ test("a video is published only by its owner, private unless chosen otherwise", 
       const sent = await a("POST", `/api/videos/${id}/publish`, { provider: "youtube", title: "Demo", privacy: "everyone-please" });
       assert.equal(sent.body.url, "https://youtu.be/vid123");
       assert.equal(uploaded, 3);
-      const upload = executed.find((e) => e.tool === "YOUTUBE_UPLOAD_VIDEO")!;
+      const upload = executed.find((e) => e.tool === "YOUTUBE_MULTIPART_UPLOAD_VIDEO")!;
       assert.equal(upload.args.privacyStatus, "private");
-      assert.equal(upload.args.videoFilePath.s3key, "files/demo.mp4");
+      assert.equal(upload.args.videoFile.s3key, "files/demo.mp4");
 
       assert.equal((await a("POST", `/api/videos/${id}/publish`, { provider: "instagram", description: "Ship it #launch" })).status, 200);
       const reel = executed.find((e) => e.tool === "INSTAGRAM_POST_IG_USER_MEDIA")!;

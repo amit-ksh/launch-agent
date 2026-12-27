@@ -98,7 +98,7 @@ export function createAuth(db: Db, config: Config, fetchImpl: typeof fetch = fet
       if (token) db.run("DELETE FROM sessions WHERE hash = ?", sha(token));
       ctx.res.setHeader("set-cookie", `sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
       // Without this, WorkOS still knows the browser and "Continue" signs straight back in.
-      return { ok: true, next: sso ? `https://api.workos.com/user_management/sessions/logout?${new URLSearchParams({ session_id: sso })}` : "/" };
+      return { ok: true, next: sso ? `https://api.workos.com/user_management/sessions/logout?${new URLSearchParams({ session_id: sso, return_to: `${config.publicUrl}/` })}` : "/" };
     }, { open: true });
 
     if (!config.workos) return;

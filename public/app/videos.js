@@ -1,4 +1,4 @@
-import { api, ask, button, chip, el, empty, external, field, head, link, sticker, toast } from "./core.js";
+import { api, ask, button, chip, el, empty, external, field, head, link, toast, working } from "./core.js";
 
 /** Upload a screen recording and get it back with a hook and captions */
 function recording(ctx, usable) {
@@ -87,7 +87,7 @@ export async function videos(ctx) {
     return el("article", { className: "card stack" },
       el("div", { className: "row between" }, el("h3", { textContent: run?.name ?? "Video" }), chip({ tall: "Vertical", demo: "Screen demo" }[video.format] ?? "Landscape", "sky")),
       video.status === "ready" ? el("video", { src: `${base}/video.mp4`, controls: true, preload: "metadata", playsInline: true }) : null,
-      video.status === "rendering" ? el("div", { className: "progress-card" }, sticker("play"), el("p", { textContent: video.step })) : null,
+      video.status === "rendering" ? working(video.step.replace(/\s*\d+%$/, ""), "About a minute", /\d+%$/.test(video.step) ? { percent: Number(video.step.match(/(\d+)%$/)[1]) } : {}) : null,
       video.status === "failed" ? el("p", { className: "bad", textContent: video.error ?? "That did not work" }) : null,
       el("div", { className: "row" },
         video.status === "ready" ? [link("Download", `${base}/video.mp4?download`, "btn small"), link("Captions", `${base}/captions.srt`, "btn ghost small")] : null,

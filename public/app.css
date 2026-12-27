@@ -308,3 +308,6 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 18px 0
 .cover.text { place-items: start; text-align: left; background: var(--soft, var(--cream)); }
 .cover.text p { font-weight: 500; font-size: .95rem; line-height: 1.45; letter-spacing: 0; }
 .fine { font-size: .85rem; }
+
+.remake summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.remake > .stack { margin-top: 8px; }
